@@ -246,9 +246,14 @@ def test_renders_a_self_contained_synchronized_report_payload(tmp_path: Path) ->
     assert payload["issues"] == ["audio_gap_filled"]
 
 
-def test_escapes_source_names_in_html_and_embedded_json(tmp_path: Path) -> None:
+def test_escapes_source_names_in_html_and_embedded_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     source_path = tmp_path / "<demo>&.mp4"
-    source_path.write_bytes(b"synthetic-video-placeholder")
+    # Render a virtual source: Windows cannot create names containing angle brackets.
+    exists, is_file = Path.exists, Path.is_file
+    monkeypatch.setattr(Path, "exists", lambda path: path == source_path or exists(path))
+    monkeypatch.setattr(Path, "is_file", lambda path: path == source_path or is_file(path))
     output_path = tmp_path / "report.html"
 
     render_active_speaker_report(make_sequence(source_path), make_result(), output_path)

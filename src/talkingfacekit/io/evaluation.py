@@ -89,7 +89,11 @@ def _case_document(case: EvaluationCaseResult) -> dict[str, object]:
         if analysis.synchronization is None
         else asdict(analysis.synchronization),
         "visual_filter": None if analysis.visual_filter is None else asdict(analysis.visual_filter),
-        "timings": {"deeptalk_seconds": analysis.timings.active_speaker_seconds},
+        "timings": {
+            "deeptalk_seconds": analysis.timings.active_speaker_seconds,
+            "total_seconds": analysis.timings.total_seconds,
+            "visual_filter_seconds": analysis.timings.visual_filter_seconds,
+        },
         "diagnostics": {
             "preliminary_segments": [asdict(item) for item in evidence.preliminary_segments],
             "candidate_runs": [asdict(item) for item in evidence.candidate_runs],

@@ -3,6 +3,8 @@
 Esta carpeta contiene documentación con propósitos distintos:
 
 - [`architecture.md`](architecture.md) registra las decisiones e invariantes vigentes del código.
+- [`performance.md`](performance.md) define cómo medir segundos por minuto de video, guardar
+  registros reproducibles y estimar el tiempo de una carpeta.
 - [`../PROJECT_DIRECTION.md`](../PROJECT_DIRECTION.md) explica la orientación del producto, el mapa
   de prioridades y el alcance vigente, incluida la integración FLAME.
 - [`team_tasks.md`](team_tasks.md) detalla el reparto entre Juanita, Juan y Matias, sus entregables

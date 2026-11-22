@@ -9,6 +9,9 @@ dependencies = [
     "numpy==1.26.4",
 ]
 
+[project.scripts]
+talkingfacekit = "talkingfacekit.cli:main"
+
 [project.optional-dependencies]
 active-speaker-deeptalk = [
     "deeptalk-asd==0.3.1",

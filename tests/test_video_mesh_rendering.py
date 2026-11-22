@@ -59,7 +59,7 @@ def test_comparison_preserves_binary_vertices_timestamps_and_single_topology(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = render_comparison(tmp_path, monkeypatch)
-    document = path.read_text()
+    document = path.read_text(encoding="utf-8")
     match = re.search(
         r'<script id="mesh-data" type="application/json">(.*?)</script>', document, re.DOTALL
     )
@@ -83,7 +83,9 @@ def test_comparison_escapes_title_and_source_name_without_replacing_payload_toke
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source = tmp_path / "source-<script>-__TFK_PLOTLY__.mp4"
-    source.write_bytes(b"video")
+    # This test renders a name, not media; keep the source virtual on every platform.
+    is_file = Path.is_file
+    monkeypatch.setattr(Path, "is_file", lambda path: path == source or is_file(path))
     monkeypatch.setattr(
         importlib,
         "import_module",
@@ -94,7 +96,7 @@ def test_comparison_escapes_title_and_source_name_without_replacing_payload_toke
         tmp_path / "safe.html",
         source_video=source,
         title='</script><script>alert("unsafe")</script>__TFK_DATA__',
-    ).read_text()
+    ).read_text(encoding="utf-8")
     assert '<script>alert("unsafe")</script>' not in output
     assert "&lt;/script&gt;" in output
     match = re.search(
@@ -114,7 +116,7 @@ def test_comparison_can_start_with_missing_geometry(
     mesh = replace(mesh, vertices=vertices, detected=np.array([False, False, True]))
     output = render_face_mesh_html(
         mesh, tmp_path / "leading-missing.html", source_video=tmp_path / "source.mp4"
-    ).read_text()
+    ).read_text(encoding="utf-8")
     match = re.search(
         r'<script id="mesh-data" type="application/json">(.*?)</script>', output, re.DOTALL
     )

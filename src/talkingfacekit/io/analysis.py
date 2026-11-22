@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import time
 from dataclasses import asdict
 from importlib.metadata import version
 from pathlib import Path
@@ -174,7 +175,7 @@ def _write_json(document: dict[str, object], path: Path, *, overwrite: bool) -> 
             temporary_path = Path(stream.name)
             stream.write(serialized)
         if overwrite:
-            temporary_path.replace(path)
+            _replace_file(temporary_path, path)
         else:
             # Linking within the destination filesystem atomically refuses an existing path.
             os.link(temporary_path, path)
@@ -182,3 +183,15 @@ def _write_json(document: dict[str, object], path: Path, *, overwrite: bool) -> 
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)
     return path
+
+
+def _replace_file(source: Path, destination: Path) -> None:
+    """Retry brief Windows file locks while retaining atomic replacement and error semantics."""
+    for delay in (0.01, 0.03, 0.07, 0.15, 0.30, None):
+        try:
+            source.replace(destination)
+            return
+        except PermissionError as error:
+            if getattr(error, "winerror", None) not in {5, 32, 33} or delay is None:
+                raise
+            time.sleep(delay)

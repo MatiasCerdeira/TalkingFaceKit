@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import re
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 from typing import cast
@@ -50,8 +51,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     int
         Process exit code. Successful commands return zero; invalid input exits through argparse.
     """
+    provided = list(sys.argv[1:] if argv is None else argv)
+    legacy_commands = {
+        "extract-landmarks",
+        "inspect-landmarks",
+        "render-mesh",
+        "analyze-video",
+        "measure-performance",
+        "evaluate-benchmark",
+        "prepare-benchmark",
+        "render-benchmark",
+    }
+    if provided and provided[0] == "avanzado":
+        provided = provided[1:]
+    elif not provided or provided[0] not in legacy_commands:
+        from talkingfacekit.user_cli import main as user_main
+
+        return user_main(provided)
     parser = _build_parser()
-    arguments = parser.parse_args(argv)
+    arguments = parser.parse_args(provided)
     command = cast(str, arguments.command)
 
     try:
@@ -63,6 +81,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _render_mesh(arguments)
         if command == "analyze-video":
             return _analyze_video(arguments)
+        if command == "measure-performance":
+            return _measure_performance(arguments)
         if command == "evaluate-benchmark":
             return _evaluate_benchmark(arguments)
         if command == "prepare-benchmark":
@@ -92,7 +112,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="python -m talkingfacekit",
+        prog="talkingfacekit avanzado",
         description="Process talking-face videos with explicit, timestamped data contracts.",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -208,6 +228,27 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     _add_syncnet_arguments(analyze_parser)
     _add_visual_arguments(analyze_parser)
+
+    performance_parser = subparsers.add_parser(
+        "measure-performance",
+        help="Measure video/folder analysis and checkpoint JSON/CSV timing records.",
+    )
+    performance_parser.add_argument("source", type=Path, help="Video file or video folder.")
+    performance_parser.add_argument(
+        "--output", type=Path, required=True, help="JSON and sibling CSV."
+    )
+    performance_parser.add_argument("--start-seconds", type=float, default=0.0)
+    sampling = performance_parser.add_mutually_exclusive_group()
+    sampling.add_argument("--duration-seconds", type=float, default=60.0)
+    sampling.add_argument(
+        "--full-video", action="store_true", help="Analyze to EOF instead of sampling."
+    )
+    performance_parser.add_argument("--repetitions", type=int, default=3)
+    performance_parser.add_argument("--recursive", action="store_true")
+    performance_parser.add_argument("--estimate-minutes", type=float, help="Target source minutes.")
+    performance_parser.add_argument("--overwrite", action="store_true")
+    _add_syncnet_arguments(performance_parser)
+    _add_visual_arguments(performance_parser)
 
     preparation_parser = subparsers.add_parser(
         "prepare-benchmark",
@@ -501,6 +542,42 @@ def _analyze_video(arguments: argparse.Namespace) -> int:
         saved_path = analysis.render_report(resolved_report_path, overwrite=overwrite)
         print(f"report: {saved_path}")
     return 0
+
+
+def _measure_performance(arguments: argparse.Namespace) -> int:
+    from talkingfacekit.performance import measure_performance
+
+    config = _make_analysis_config(arguments)
+    previous_logging_disable_level = logging.root.manager.disable
+    logging.disable(logging.CRITICAL)
+    try:
+        output = measure_performance(
+            arguments.source,
+            arguments.output,
+            config,
+            start_seconds=arguments.start_seconds,
+            duration_seconds=None if arguments.full_video else arguments.duration_seconds,
+            repetitions=arguments.repetitions,
+            recursive=arguments.recursive,
+            estimate_minutes=arguments.estimate_minutes,
+            overwrite=arguments.overwrite,
+            on_progress=print,
+        )
+    finally:
+        logging.disable(previous_logging_disable_level)
+    document = json.loads(output.read_text(encoding="utf-8"))
+    for phase, summary in document["summary"].items():
+        rate = summary["seconds_per_video_minute"]
+        if rate is not None:
+            print(f"{phase}: {rate:.2f} s/video-min; RTF={summary['real_time_factor']:.3f}")
+            estimate = summary["estimated_processing_seconds"]
+            if estimate is not None:
+                print(
+                    f"  estimated processing: {estimate / 3600:.2f} hours (excludes shared setup/output)"
+                )
+    print(f"records: {output}")
+    print(f"table: {output.with_suffix('.csv')}")
+    return 0 if document["status"] == "completed" else 1
 
 
 def _prepare_benchmark(arguments: argparse.Namespace) -> int:
