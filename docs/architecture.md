@@ -298,7 +298,7 @@ Preflight checks reject conflicting output names before inference; overwrite is 
 Order-prefixed names distinguish identical stems. Writing failures propagate without destroying
 previously completed files. This is persistence of progress, not automatic cache lookup or resume.
 `VideoAnalysisResult.render_report` renders existing in-memory evidence without model execution,
-referencing unchanged local media. Physical clip export and a typed JSON reload API remain deferred.
+referencing unchanged local media. A typed JSON reload API remains deferred.
 
 ### Everyday commands and metrics reports
 
@@ -381,8 +381,9 @@ Unannotated sources and unmatched annotation filenames are recorded, excluded fr
 never interpreted as negative labels. Simple annotation inputs can explicitly map filenames with
 `video_aliases`; timestamps and labels remain unchanged. Approved hashed manifests cannot be
 remapped. Standalone evaluation without collection scope remains strict about missing media.
-Result persistence protects input media and annotation files/directories. No physical clip export,
-parallel execution, new model policy or new visualizer is introduced.
+Result persistence protects input media and annotation files/directories. Evaluation does not
+automatically export physical clips or introduce parallel execution, new model policy or a new
+visualizer.
 
 ## Dependency direction
 
@@ -507,6 +508,43 @@ does not copy attached result tracks. Its `duration_seconds` property describes 
 sequence interval; `source.metadata.stream_duration_seconds` remains metadata for the complete
 stream.
 
+`TalkingFaceSequence.export_clip(...)` is the explicit physical-media boundary for bounded
+sequences. It delegates to `io.clip`, which reuses the shared PyAV video and audio streams over the
+same half-open source interval. Both output tracks subtract the sequence start rather than rebasing
+independently, preserving their relative offset. Video is re-encoded as H.264 and optional audio as
+AAC in MP4; dimensions, average frame rate, audio sample rate and layout are retained where the
+encoders support them, including the source sample aspect ratio and display rotation. Because
+H.264 `yuv420p` requires even dimensions, an odd source width or height gains one replicated
+column or row on the right or bottom; source pixel coordinates are unchanged. Generic one- and
+two-channel PCM layouts are mapped to AAC mono and stereo. A source with no audio samples inside
+the selected interval produces a video-only MP4. The output is written beside its destination and
+atomically published only after both encoders flush. Existing destinations are refused unless
+replacement is explicit.
+
+`dataset.export_segments(...)` composes existing operations for selected segments; it adds no
+backend abstraction. Facial estimation receives `segment.to_sequence()`, so parameters keep source
+PTS and the original video's hash and avoid a second lossy encode; the clip and parameters cover the
+same decoded frames. The estimator is a plain `Callable[[TalkingFaceSequence], FlameResult]`, which
+lets a future sequence reconstruction facade replace `SmirkEncoder.extract` without changing the
+orchestration, and its result must match the segment's source and interval exactly. Each segment
+directory is complete only when `segment.json` exists; it is written last and records relative
+output paths plus `clip.source_time_offset_seconds` (source PTS = clip time + offset). Overwriting
+removes the previous completion marker before replacing any output and publishes a new marker only
+after all outputs are complete. Abrupt process termination may leave partial files without a marker;
+it must not leave mixed old/new outputs marked complete. A failed
+segment removes its own partial files and does not stop later segments; output conflicts fail before
+any segment is processed. Target-face consistency between DeepTalk and the estimator's own detector
+is not checked yet: selected segments already exclude multiple visible faces.
+
+`dataset.build_dataset(...)` processes a collection without a second batch loop: it calls
+`TalkingFaceCollection.analyze` and exports each video's selected segments from its `on_progress`
+callback, which runs after that video's analysis JSON and `collection.json` are saved. Failures are
+therefore recorded per video by the collection and per segment by `export_segments`; an
+interruption keeps every completed video. `dataset.json` is rewritten atomically after each video
+and is the authoritative index of the run, with paths relative to the dataset root. Video
+directories reuse the collection's `NNNN-stem` naming. Conflicts with an earlier run fail before
+any model runs unless overwrite is explicit; overwritten runs leave unlisted stale files in place.
+
 A sequence created by `from_video` starts at zero and has `end_seconds=None`, meaning decode to
 end-of-stream. Reported stream/container duration is informational metadata, not an absolute source
 timestamp, so it is not used as the sequence end. This avoids truncating media whose first PTS is
@@ -536,6 +574,7 @@ src/talkingfacekit/
 ├── sequence.py       User-facing sequence aggregate
 ├── io/
 │   ├── audio.py      PyAV-based audio streaming boundary
+│   ├── clip.py       PyAV-based precise MP4 decode/re-encode boundary
 │   ├── landmarks.py  Versioned NPZ landmark persistence boundary
 │   └── video.py      PyAV-based video inspection and RGB streaming boundary
 └── tracking/

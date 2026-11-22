@@ -350,7 +350,8 @@ result = sequence.analyze(AnalysisConfig(visual_policy=VisualPolicy()))
 
 for segment in result.selected_segments:
     print(segment.start_seconds, segment.end_seconds, segment.reason_codes)
-    clip = segment.to_sequence()  # vista liviana; no copia ni recodifica el video
+    clip = segment.to_sequence()
+    clip.export_clip(f"clips/{segment.start_seconds:.3f}-{segment.end_seconds:.3f}.mp4")
 
 result.save("reports/conversation.json")
 result.render_report("reports/conversation.html")  # reutiliza la misma inferencia
@@ -363,6 +364,123 @@ los descartes preliminares de voz/rostros siguen en `active_speaker.preliminary_
 Los tiempos siempre corresponden al video original. La secuencia no se modifica y los resultados
 no contienen frames ni objetos de los frameworks. Sin configuración se ejecuta la selección
 estructural; el filtro visual y SyncNet son explícitos.
+
+`export_clip` requiere una secuencia con final definido, decodifica el intervalo semiabierto y
+recodifica video H.264 y, cuando existe, audio AAC mediante PyAV. El MP4 usa un origen común para
+ambas pistas: el tiempo de salida es el timestamp fuente menos `start_seconds`. Se conservan la
+rotación de visualización y el sample aspect ratio de la fuente. Como H.264 `yuv420p` exige
+dimensiones pares, un ancho o alto impar recibe una columna o fila replicada a la derecha o abajo,
+sin desplazar las coordenadas de los píxeles originales. El archivo de destino debe terminar en
+`.mp4`, no se sobrescribe por defecto y se publica sólo después de una codificación completa. Para varios segmentos alcanza con el bucle sobre `selected_segments`; no hay
+un segundo pipeline batch. SMIRK/FLAME puede seguir trabajando sobre `segment.to_sequence()` y sus
+timestamps fuente. Si se procesa en cambio el MP4 exportado, sus timestamps son relativos al clip
+y se convierten nuevamente a tiempo fuente sumando `segment.start_seconds`. La exportación conserva
+el sample aspect ratio; si el intervalo no contiene muestras de una pista de audio existente,
+produce un MP4 sólo con video. Los layouts PCM genéricos de uno o dos canales se representan como
+mono o estéreo para que AAC pueda codificarlos.
+
+Para una prueba manual reproducible sobre un video y modelos locales ya preparados:
+
+```bash
+DEEPTALK_ASD_OFFLINE=1 uv run python examples/export_selected_clips.py \
+  data/eval/videos/video.mp4 reports/exported-clips
+```
+
+El comando imprime `inicio-fin -> archivo` para comparar cada corte con el original. Agregar
+`--syncnet-model models/syncnet_v2.model` habilita la verificación opcional existente; `--overwrite`
+permite repetir deliberadamente la exportación. No descarga modelos ni datos desde el ejemplo.
+
+### Exportar segmentos con sus parámetros FLAME
+
+`talkingfacekit.dataset.export_segments` vincula en una carpeta por segmento el clip, los
+parámetros y su metadata. Reutiliza `export_clip`, el extractor indicado y `FlameResult.save`:
+
+```python
+from talkingfacekit.dataset import export_segments
+from talkingfacekit.integrations.smirk import SmirkEncoder
+
+encoder = SmirkEncoder("models/smirk/SMIRK_em1.pt")  # se carga una sola vez
+exports = export_segments(
+    result.selected_segments,
+    "dataset/conversation",
+    extract_flame=lambda sequence: encoder.extract(
+        sequence, landmarker_model="models/face_landmarker.task"
+    ),
+)
+for item in exports:
+    print(item.directory, item.error)
+```
+
+Cada segmento produce `segment_001/clip.mp4`, `flame.npz` y, al final, `segment.json`. SMIRK se
+ejecuta sobre `segment.to_sequence()`, es decir sobre el video original y su timeline, no sobre el
+MP4 recodificado; ambos cubren los mismos frames decodificados. `segment.json` registra fuente y
+SHA-256, intervalo, `face_id`, estado, motivos, rutas relativas, cantidad de frames estimados y
+`clip.source_time_offset_seconds`: el tiempo `t` del clip corresponde al PTS fuente
+`t + source_time_offset_seconds`. Ese mismo valor es el `video_time_offset_seconds` del visor
+comparativo.
+
+Un error en un segmento queda en `item.error` (etapa, tipo y mensaje), se eliminan sus archivos
+parciales y continúan los siguientes. Si ya existe alguna salida, la llamada falla antes de
+procesar el primer segmento, salvo con `overwrite=True`. El resultado del extractor debe describir
+exactamente la misma fuente e intervalo. La identidad del rostro no se verifica en esta etapa:
+la selección ya rechaza intervalos con más de un rostro visible.
+
+Al sobrescribir, se retira el `segment.json` anterior antes de reemplazar archivos y se vuelve a
+publicar sólo al completar todas las salidas. Si el proceso termina abruptamente, pueden quedar
+archivos parciales; un segmento sin `segment.json` debe considerarse incompleto.
+
+Para una carpeta, `build_dataset` combina `TalkingFaceCollection.analyze` y `export_segments`:
+
+```python
+from talkingfacekit import AnalysisConfig, TalkingFaceCollection, VisualPolicy
+from talkingfacekit.dataset import build_dataset
+
+videos = build_dataset(
+    TalkingFaceCollection.from_folder("data/raw"),
+    "dataset",
+    extract_flame=lambda sequence: encoder.extract(
+        sequence, landmarker_model="models/face_landmarker.task"
+    ),
+    config=AnalysisConfig(visual_policy=VisualPolicy()),
+)
+```
+
+Cada video se exporta apenas termina su análisis, así que una interrupción conserva los videos
+completos. La salida queda como `analysis/` (los JSON de la colección), una carpeta
+`NNNN-nombre/segment_NNN/` por video y `dataset.json`, que se reescribe atómicamente después de
+cada video. Ese índice lista fuente, análisis, segmentos con su metadata y errores por video
+(inspección o análisis) y por segmento (etapa, tipo y mensaje), con rutas relativas a la raíz. Un
+error no detiene los videos ni segmentos siguientes. Si ya existe `dataset.json` o la carpeta de
+algún video, falla antes de cargar modelos, salvo con `overwrite=True`; en ese caso, archivos de
+corridas anteriores que no se reescriben quedan en disco pero fuera de `dataset.json`.
+
+El [ejemplo ejecutable](examples/build_dataset.py) recorre un video completo: carga SMIRK, analiza
+con el filtro visual, exporta los segmentos e imprime frames estimados o el error de cada uno.
+`--render` agrega `comparison.html` por segmento, con la malla FLAME2020 junto a su clip y el
+offset temporal ya aplicado. Requiere los extras `active-speaker-deeptalk`, `tracking-smirk` y,
+para `--render`, `rendering`, además de los modelos locales:
+
+```bash
+DEEPTALK_ASD_OFFLINE=1 uv run python examples/build_dataset.py \
+  data/eval/videos/video.mp4 reports/dataset/video --render
+```
+
+`--start` y `--end` limitan el análisis a un intervalo de la fuente; `--syncnet-model` habilita la
+verificación A/V opcional. La salida debe estar vacía salvo con `--overwrite`; si una corrida
+anterior dejó más carpetas de segmentos, el ejemplo las informa sin borrarlas.
+
+La prueba con modelos reales es opt-in y exige que el intervalo tenga al menos un segmento
+seleccionado:
+
+```bash
+DEEPTALK_ASD_OFFLINE=1 \
+TALKINGFACEKIT_DATASET_VIDEO=data/eval/videos/video.mp4 \
+TALKINGFACEKIT_SMIRK_CHECKPOINT=models/smirk/SMIRK_em1.pt \
+TALKINGFACEKIT_SMIRK_LANDMARKER=models/face_landmarker.task \
+uv run pytest tests/test_dataset_e2e.py -q
+```
+
+`TALKINGFACEKIT_DATASET_START_SECONDS` y `TALKINGFACEKIT_DATASET_END_SECONDS` acotan el análisis.
 
 Para una carpeta, sin manifiestos ni anotaciones humanas:
 
@@ -400,7 +518,8 @@ después de cada archivo, incluidos los fallidos. Los resultados completados per
 si una corrida se interrumpe. Los nombres llevan un índice para evitar colisiones entre videos
 homónimos. Los archivos existentes requieren `overwrite=True`; no hay caché ni reanudación
 automática. El guardado lee la fuente para registrar SHA-256 y conserva el esquema JSON v1 de la CLI.
-`render_report` genera HTML que referencia el video original; no exporta clips físicos.
+`render_report` genera HTML que referencia el video original; no exporta clips físicos
+automáticamente.
 
 Todas las entradas usan el mismo `AnalysisConfig`. Para verificar sincronización, instalar también
 `synchronization-syncnet` y proporcionar `syncnet_model=Path("models/syncnet_v2.model")` con el
@@ -422,7 +541,8 @@ bandas humano/librería, precisión, recall y motivos. Con ambos extras y los mo
 `metrics` agrega por duración y `selected_segments` devuelve una tupla de `TalkingFaceSegment` lista
 para seguir trabajando. `save` guarda esos candidatos (fuente, inicio, fin, identidad y razones) y
 los datos de evaluación en JSON; `render_benchmark_report` es una vista opcional de ese archivo, sin
-inferencia adicional. No se exportan clips físicos. Las fuentes sin anotaciones aparecen en
+inferencia adicional. La evaluación no exporta clips físicos automáticamente. Las fuentes sin
+anotaciones aparecen en
 `unannotated_videos`, y las anotaciones fuera de la colección en `unmatched_annotation_files`;
 ninguna se cuenta como un caso negativo. `video_aliases` permite mapear nombres explícitamente sin
 editar etiquetas. Para un manifiesto aprobado se puede llamar directamente
@@ -492,7 +612,8 @@ cuando existe, debe ser finito y posterior al inicio.
 
 Un clip lógico reutiliza el mismo `VideoSource` sin decodificar ni copiar el video. Sus timestamps
 permanecen sobre la línea temporal original, comienza sin tracks adjuntos y expone la duración de
-su propio intervalo por separado de la duración informada por la fuente:
+su propio intervalo por separado de la duración informada por la fuente. La copia física sólo se
+crea al llamar explícitamente a `export_clip`:
 
 ```python
 sequence = TalkingFaceSequence.from_video("portrait.webm")
@@ -501,6 +622,7 @@ clip = sequence.clip(0.5, 1.5)
 print(clip.source is sequence.source)  # True
 print(clip.duration_seconds)  # 1.0
 print(clip.source.metadata.stream_duration_seconds)  # duración informada del video completo
+clip.export_clip("clips/portrait-0.5-1.5.mp4")
 ```
 
 La fuente y los límites de una secuencia no se pueden reasignar después de construirla. Una
