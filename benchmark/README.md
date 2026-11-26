@@ -87,6 +87,22 @@ Los videos pendientes van en el [reparto](assignments.md), sin un JSON de selecc
 `annotations/`. Se admiten subcarpetas: el programa lee recursivamente todos los `.json` en orden
 de ruta, mantiene el orden de las ventanas de cada archivo y rechaza entradas inválidas o duplicadas.
 
+## Casos de ajuste y casos reservados
+
+Desde el benchmark v2 (26 de noviembre de 2026) los casos se reportan en dos grupos. Los **casos de
+ajuste** ya se usaron para decidir reglas o umbrales, o se evaluaron en reportes anteriores; sus
+métricas sirven como regresión, no como validación. Los **casos reservados** no se usaron para
+ajustar nada y estiman el comportamiento en material nuevo. Un caso reservado deja de serlo si se
+cambia una regla mirando sus errores; en ese caso, moverlo a ajuste en esta tabla.
+
+| Grupo | Videos |
+| --- | --- |
+| Ajuste | `A_Flute_on_the_Space_Station.webm`, `Entrevista_01.webm`, `FactsMatter2016.webm`, `How-to-start.mp4`, `Piers_Sellers_JSC_2016_interview.mp4`, `anne1.mp4`, `anne2.mp4`, `murphy1.mp4`, `murphy2.mp4`, `murphy3.mp4`, `JetJ.mp4`, `trump_inicio.mp4`, `trump_mitad.mp4`, `tfk_iphone_1,5min.mp4` |
+| Reservado | `How to Record Professional Quality Street Interviews.mp4`, `Mastering Street Interviews.mp4`, `NYC Street Interviews.mp4`, `joerogan.mp4`, `niño.mp4`, `niño22.mp4` |
+
+`niño.mp4` se usó en una prueba de FLAME (`55–63 s`) pero nunca en la selección, por eso queda
+reservado. El manifiesto no distingue grupos: la separación se aplica al reportar.
+
 ## Cuando las anotaciones estén listas: para quien corre la evaluación
 
 **1. Comprobar la versión compartida.** Actualizar el repositorio y descargar los videos. El
