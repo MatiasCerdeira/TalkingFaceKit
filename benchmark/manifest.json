@@ -43,6 +43,27 @@
       ]
     },
     {
+      "id": "How to Record Professional Quality Street Interviews.mp4:0.0-90.0",
+      "file": "How to Record Professional Quality Street Interviews.mp4",
+      "sha256": "b68238dfaf0e3d238ac357465252b7139a63a6f454d49bb2fd8a0bcea7bd86eb",
+      "start_seconds": 0.0,
+      "end_seconds": 90.0,
+      "selected": [
+        [
+          0.0,
+          2.0
+        ],
+        [
+          66.0,
+          67.0
+        ],
+        [
+          80.0,
+          82.0
+        ]
+      ]
+    },
+    {
       "id": "How-to-start.mp4:90.0-180.0",
       "file": "How-to-start.mp4",
       "sha256": "70a0b14d9d939d8f3029abe1cc6b77c96533067e5dfdec5bed0e978cf0dadfe8",
@@ -56,6 +77,73 @@
         [
           137.0,
           146.0
+        ]
+      ]
+    },
+    {
+      "id": "JetJ.mp4:0.0-46.0",
+      "file": "JetJ.mp4",
+      "sha256": "d806961016080a3940527b1c6df996f3d4300aa92064eb159030df2615ecae8c",
+      "start_seconds": 0.0,
+      "end_seconds": 46.0,
+      "selected": [
+        [
+          0.0,
+          10.0
+        ],
+        [
+          11.0,
+          21.0
+        ],
+        [
+          22.0,
+          28.0
+        ],
+        [
+          29.0,
+          37.0
+        ],
+        [
+          38.0,
+          44.0
+        ]
+      ]
+    },
+    {
+      "id": "Mastering Street Interviews.mp4:16.0-140.0",
+      "file": "Mastering Street Interviews.mp4",
+      "sha256": "77a81f1f350919db9a45cf0e690ec4470bd9c7f59b1d3569db5f207a09e24a3b",
+      "start_seconds": 16.0,
+      "end_seconds": 140.0,
+      "selected": [
+        [
+          18.0,
+          33.0
+        ],
+        [
+          39.0,
+          53.0
+        ],
+        [
+          88.0,
+          97.0
+        ],
+        [
+          125.0,
+          134.0
+        ]
+      ]
+    },
+    {
+      "id": "NYC Street Interviews.mp4:0.0-8.0",
+      "file": "NYC Street Interviews.mp4",
+      "sha256": "74dabd8e52f59b88bc63c84a2e1dfba7c43cb61fb3a70f0e34d65ec55acb0f24",
+      "start_seconds": 0.0,
+      "end_seconds": 8.0,
+      "selected": [
+        [
+          0.0,
+          5.0
         ]
       ]
     },
@@ -81,6 +169,256 @@
         [
           74.0,
           90.0
+        ]
+      ]
+    },
+    {
+      "id": "anne1.mp4:0.0-35.0",
+      "file": "anne1.mp4",
+      "sha256": "de404139f885eec8247c84f91ba8834fc7e05ebbbed463e7167a43f7889becb3",
+      "start_seconds": 0.0,
+      "end_seconds": 35.0,
+      "selected": [
+        [
+          8.0,
+          11.0
+        ],
+        [
+          21.0,
+          28.0
+        ]
+      ]
+    },
+    {
+      "id": "anne2.mp4:0.0-62.0",
+      "file": "anne2.mp4",
+      "sha256": "327033e651fead72cab0e8334d48b5865c55ed6872927f095699da47266c4c1f",
+      "start_seconds": 0.0,
+      "end_seconds": 62.0,
+      "selected": [
+        [
+          6.0,
+          9.0
+        ],
+        [
+          15.0,
+          47.0
+        ],
+        [
+          51.0,
+          62.0
+        ]
+      ]
+    },
+    {
+      "id": "tfk_iphone_1,5min.mp4:0.0-93.0",
+      "file": "tfk_iphone_1,5min.mp4",
+      "sha256": "015e8d7dbc13bc49c5aeeac11fd23b3015457b2b7be5f59e990569f1319db67f",
+      "start_seconds": 0.0,
+      "end_seconds": 93.0,
+      "selected": [
+        [
+          11.0,
+          28.0
+        ],
+        [
+          72.0,
+          85.0
+        ]
+      ]
+    },
+    {
+      "id": "joerogan.mp4:0.0-60.0",
+      "file": "joerogan.mp4",
+      "sha256": "0ba7e49dcd24c53d124f46572faa880c71b6d0fb58cdf0d5686a5e0f16dd0ef4",
+      "start_seconds": 0.0,
+      "end_seconds": 60.0,
+      "selected": [
+        [
+          38.0,
+          46.0
+        ]
+      ]
+    },
+    {
+      "id": "murphy1.mp4:0.0-35.0",
+      "file": "murphy1.mp4",
+      "sha256": "4c205b3950b263ecb6db313a3655afe65b7e4a855393354ef18bddc361740499",
+      "start_seconds": 0.0,
+      "end_seconds": 35.0,
+      "selected": []
+    },
+    {
+      "id": "murphy2.mp4:0.0-38.0",
+      "file": "murphy2.mp4",
+      "sha256": "9394e87602c7bb74e6b34b225a0aa3a0e366309a1fb0b6835eb123d56b9be514",
+      "start_seconds": 0.0,
+      "end_seconds": 38.0,
+      "selected": [
+        [
+          3.0,
+          11.0
+        ],
+        [
+          13.0,
+          19.0
+        ],
+        [
+          19.0,
+          23.0
+        ],
+        [
+          25.0,
+          26.0
+        ],
+        [
+          29.0,
+          31.0
+        ],
+        [
+          32.0,
+          38.0
+        ]
+      ]
+    },
+    {
+      "id": "murphy3.mp4:0.0-47.0",
+      "file": "murphy3.mp4",
+      "sha256": "7b5170669a55c7842872da2a97892e7a020ccf5c1c47c9f747ba13c07800fdce",
+      "start_seconds": 0.0,
+      "end_seconds": 47.0,
+      "selected": [
+        [
+          1.0,
+          2.0
+        ],
+        [
+          11.0,
+          13.0
+        ],
+        [
+          30.0,
+          31.0
+        ],
+        [
+          37.0,
+          47.0
+        ]
+      ]
+    },
+    {
+      "id": "niño.mp4:0.0-66.0",
+      "file": "niño.mp4",
+      "sha256": "949faadbea91bd248f40c382e4496608e63ea7e2295bde9fdc8d6197593438d3",
+      "start_seconds": 0.0,
+      "end_seconds": 66.0,
+      "selected": [
+        [
+          2.0,
+          4.0
+        ],
+        [
+          11.0,
+          14.0
+        ],
+        [
+          19.4,
+          23.0
+        ],
+        [
+          37.0,
+          41.0
+        ],
+        [
+          45.0,
+          50.6
+        ],
+        [
+          55.0,
+          66.0
+        ]
+      ]
+    },
+    {
+      "id": "niño22.mp4:0.0-41.0",
+      "file": "niño22.mp4",
+      "sha256": "7a4b7298c77227563a5505c8caab7083628e14bdae93e9d34275934d9f054f2b",
+      "start_seconds": 0.0,
+      "end_seconds": 41.0,
+      "selected": [
+        [
+          1.0,
+          5.0
+        ],
+        [
+          10.0,
+          13.0
+        ],
+        [
+          21.0,
+          23.0
+        ],
+        [
+          25.0,
+          27.0
+        ],
+        [
+          29.0,
+          32.0
+        ],
+        [
+          36.4,
+          40.0
+        ]
+      ]
+    },
+    {
+      "id": "trump_inicio.mp4:0.0-34.0",
+      "file": "trump_inicio.mp4",
+      "sha256": "677b8a68ac7eb55110fe09e50feac178fe769d9bad15601d8268861010dbd146",
+      "start_seconds": 0.0,
+      "end_seconds": 34.0,
+      "selected": [
+        [
+          9.0,
+          12.0
+        ],
+        [
+          13.0,
+          16.0
+        ],
+        [
+          21.0,
+          23.0
+        ],
+        [
+          27.0,
+          30.0
+        ],
+        [
+          30.0,
+          34.0
+        ]
+      ]
+    },
+    {
+      "id": "trump_mitad.mp4:0.0-37.0",
+      "file": "trump_mitad.mp4",
+      "sha256": "5848a5dcc6233bce2a74609cd7f98199a319f5efd570e04ecd1891b421fce2fa",
+      "start_seconds": 0.0,
+      "end_seconds": 37.0,
+      "selected": [
+        [
+          0.0,
+          11.0
+        ],
+        [
+          24.0,
+          33.0
+        ],
+        [
+          35.0,
+          37.0
         ]
       ]
     }
