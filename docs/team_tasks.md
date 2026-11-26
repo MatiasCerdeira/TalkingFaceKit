@@ -113,3 +113,15 @@ y usar las primeras mediciones para elegir una optimización concreta.
 - La evaluación registra precisión, recall, segundos mal conservados y útiles perdidos por video.
 - Las mejoras de velocidad tienen mediciones comparables y no introducen regresiones sin explicar.
 - La documentación distingue las capacidades disponibles de las que continúan en investigación.
+
+## Seguimiento de la revisión de comandos cotidianos y métricas (26/11)
+
+Pendientes menores detectados al incorporar `analizar`, `medir`, `evaluar`, `graficar` y
+`extraer-flame`. Ninguno bloquea el uso actual.
+
+- `extraer-flame` (`workflows.extract_selected_flame`) repite parte de `dataset.export_segments`; reutilizarla.
+- `_write_json`/`_replace_file` (`io/analysis`) y los validadores de `metrics` se importan como privados; hacerlos públicos.
+- En `analizar`, ventanas de score no contiguas marcan el video como fallido y no guardan su análisis.
+- `analizar` lee cada video dos veces para el SHA-256 (al guardar el análisis y al cerrar la medición).
+- Corridas de benchmark anteriores sin `timings.total_seconds` muestran s/min como N/D en `graficar`.
+- Algunos strings de `user_cli`, `workflows` y `rendering/metrics` superan los 100 caracteres.
