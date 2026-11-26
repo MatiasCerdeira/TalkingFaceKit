@@ -103,11 +103,25 @@ cambia una regla mirando sus errores; en ese caso, moverlo a ajuste en esta tabl
 `niño.mp4` se usó en una prueba de FLAME (`55–63 s`) pero nunca en la selección, por eso queda
 reservado. El manifiesto no distingue grupos: la separación se aplica al reportar.
 
+## Correcciones de datos
+
+Son cambios por problemas del archivo, no del criterio humano. Se registran aquí con lo anotado
+originalmente, para poder restaurarlo si aparece el archivo completo.
+
+| Video | Problema | Anotado | Ahora |
+| --- | --- | --- | --- |
+| `Mastering Street Interviews.mp4` | El archivo de Drive dura 39,1 s y está truncado respecto de la versión anotada. | Ventana 16–140; `[18, 33]`, `[39, 53]`, `[88, 97]`, `[125, 134]` | Ventana 16–39,1; `[18, 33]`, `[39, 39.1]` |
+
+En ese caso solo se recortó la ventana al video existente. Lo anotado dentro de 16–39,1 s queda
+igual; `[39, 53]` se corta en el final del archivo, y los tramos posteriores salen porque el
+formato exige que la selección quede dentro de la ventana.
+
 ## Cuando las anotaciones estén listas: para quien corre la evaluación
 
 **1. Comprobar la versión compartida.** Actualizar el repositorio y descargar los videos. El
 manifiesto aprobado ya viene en Git. Este comando verifica que coincida con todas las anotaciones
-y videos locales, sin escribir ni ejecutar modelos:
+y videos locales, sin escribir ni ejecutar modelos. También falla si una ventana termina después
+del final del video local:
 
 ```bash
 uv run python -m talkingfacekit prepare-benchmark benchmark/annotations \

@@ -22,7 +22,7 @@ Los responsables de las cinco anotaciones iniciales no se registraron; se dejan 
 | `trump_mitad.mp4` | — | Anotado | 0–37 |
 | `tfk_iphone_1,5min.mp4` | — | Anotado | 0–93 |
 | `How to Record Professional Quality Street Interviews.mp4` | — | Anotado | 0–90 |
-| `Mastering Street Interviews.mp4` | — | Anotado | 16–140 |
+| `Mastering Street Interviews.mp4` | — | Anotado | 16–39,1 (anotado 16–140; el archivo está truncado) |
 | `NYC Street Interviews.mp4` | — | Anotado | 0–8 |
 | `niño.mp4` | — | Anotado | 0–66 |
 | `niño22.mp4` | — | Anotado | 0–41 |
