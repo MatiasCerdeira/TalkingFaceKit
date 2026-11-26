@@ -43,18 +43,18 @@ def main(argv: Sequence[str]) -> int:
     logging.disable(logging.CRITICAL)
     try:
         if args.command == "graficar":
-            directory = create_run_directory("graficos", args.resultados[0], args.salida)
-            saved = save_metrics_report(args.resultados, directory)
+            directory = create_run_directory("graficos", args.result_paths[0], args.output_dir)
+            saved = save_metrics_report(args.result_paths, directory)
             print(f"Gráficos y tabla: {saved}")
             return 0
         settings = load_workflow_settings(args.config)
-        if not args.entrada.exists():
-            raise FileNotFoundError(args.entrada)
-        directory = create_run_directory(args.command, args.entrada, args.salida)
+        if not args.input_path.exists():
+            raise FileNotFoundError(args.input_path)
+        directory = create_run_directory(args.command, args.input_path, args.output_dir)
         print(f"Salida: {directory}")
         if args.command == "evaluar":
             saved = run_evaluation_workflow(
-                args.entrada, args.anotaciones, directory, settings, on_progress=print
+                args.input_path, args.annotations, directory, settings, on_progress=print
             )
             print(f"Evaluación: {saved}")
             print(f"Gráficos de acuerdo humano: {directory / 'graficos' / 'index.html'}")
@@ -63,7 +63,7 @@ def main(argv: Sequence[str]) -> int:
             print(
                 "SMIRK estima un rostro por imagen; la identidad del rostro seleccionado no se impone."
             )
-            saved = extract_selected_flame(args.entrada, directory, settings, on_progress=print)
+            saved = extract_selected_flame(args.input_path, directory, settings, on_progress=print)
             charts = save_metrics_report([saved], directory / "graficos")
             print(f"Parámetros y disponibilidad por frame: {saved}")
             print(f"Gráficos: {charts}")
@@ -80,7 +80,7 @@ def main(argv: Sequence[str]) -> int:
         else:
             print("Análisis completo · una pasada · evidencia y tiempos guardados")
         saved = run_analysis_workflow(
-            args.entrada, directory, settings, measure=args.command == "medir", on_progress=print
+            args.input_path, directory, settings, measure=args.command == "medir", on_progress=print
         )
         experiment = load_metrics(saved)
         for phase in dict.fromkeys(sample.phase for sample in experiment.samples):
@@ -129,12 +129,15 @@ def _parser() -> argparse.ArgumentParser:
     ):
         command = commands.add_parser(name, help=description, description=description)
         command.add_argument(
-            "entrada",
+            "input_path",
+            metavar="entrada",
             type=Path,
             help="Video/carpeta; para FLAME, análisis JSON o carpeta de corrida.",
         )
         command.add_argument(
             "--salida",
+            dest="output_dir",
+            metavar="SALIDA",
             type=Path,
             help="Carpeta nueva o vacía; por defecto reports/ con nombre automático.",
         )
@@ -146,6 +149,8 @@ def _parser() -> argparse.ArgumentParser:
         if name == "evaluar":
             command.add_argument(
                 "--anotaciones",
+                dest="annotations",
+                metavar="ANOTACIONES",
                 type=Path,
                 default=Path("benchmark/manifest.json"),
                 help="Manifiesto o anotaciones humanas; por defecto benchmark/manifest.json.",
@@ -154,10 +159,17 @@ def _parser() -> argparse.ArgumentParser:
         "graficar", help="Crear gráficos desde resultados JSON guardados, sin ejecutar modelos."
     )
     chart.add_argument(
-        "resultados",
+        "result_paths",
+        metavar="resultados",
         type=Path,
         nargs="+",
         help="Uno o más JSON de análisis, rendimiento o evaluación, o carpetas de corrida.",
     )
-    chart.add_argument("--salida", type=Path, help="Carpeta nueva o vacía para HTML, CSV y JSON.")
+    chart.add_argument(
+        "--salida",
+        dest="output_dir",
+        metavar="SALIDA",
+        type=Path,
+        help="Carpeta nueva o vacía para HTML, CSV y JSON.",
+    )
     return parser
