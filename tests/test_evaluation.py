@@ -46,7 +46,11 @@ def write_manifest(path: Path, *, file: str, digest: str) -> None:
     )
 
 
-def test_prepare_cli_generates_a_manifest_accepted_by_verification(tmp_path: Path) -> None:
+def test_prepare_cli_generates_a_manifest_accepted_by_verification(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The byte fixture is not decodable media; treat it as long enough for both windows.
+    monkeypatch.setattr(cli, "inspect_media_end_seconds", lambda path: 200.0)
     video_dir = tmp_path / "videos"
     video_dir.mkdir()
     video = video_dir / "interview.mp4"

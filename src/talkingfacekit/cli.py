@@ -23,7 +23,7 @@ from talkingfacekit.evaluation import (
     verify_evaluation_videos,
 )
 from talkingfacekit.io.landmarks import load_landmark_track, save_landmark_track
-from talkingfacekit.io.video import inspect_video_metadata
+from talkingfacekit.io.video import inspect_media_end_seconds, inspect_video_metadata
 from talkingfacekit.mesh import FaceMeshTrack
 from talkingfacekit.processing import VideoAnalyzer, evaluate_benchmark
 from talkingfacekit.rendering import render_face_mesh_html
@@ -594,7 +594,9 @@ def _prepare_benchmark(arguments: argparse.Namespace) -> int:
         raise ValueError("manifest output must be outside the annotations directory")
     if output_path.exists() and not overwrite and not check:
         raise FileExistsError(f"benchmark manifest already exists: {output_path}")
-    manifest = prepare_evaluation_manifest(annotations_path, videos_dir)
+    manifest = prepare_evaluation_manifest(
+        annotations_path, videos_dir, media_end_seconds=inspect_media_end_seconds
+    )
     if check:
         if load_evaluation_cases(output_path) != parse_evaluation_cases(manifest):
             raise ValueError(

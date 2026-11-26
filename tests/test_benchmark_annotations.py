@@ -1,4 +1,5 @@
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -24,6 +25,16 @@ def write_annotations(path: Path, *, start: int = 0) -> None:
     )
 
 
+FIXTURE_VIDEO = Path(__file__).parent / "fixtures" / "example1.webm"
+
+
+@pytest.fixture
+def long_synthetic_media(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Treat synthetic byte files, which are not decodable media, as 1000-second videos."""
+    monkeypatch.setattr(cli, "inspect_media_end_seconds", lambda path: 1000.0)
+
+
+@pytest.mark.usefixtures("long_synthetic_media")
 def test_directory_collection_is_stable_and_matches_legacy_lists(tmp_path: Path) -> None:
     videos = tmp_path / "videos"
     videos.mkdir()
@@ -64,6 +75,7 @@ def test_directory_collection_is_stable_and_matches_legacy_lists(tmp_path: Path)
     )
 
 
+@pytest.mark.usefixtures("long_synthetic_media")
 @pytest.mark.parametrize("contents", ["[]", "{", "{}", '[{"file":"sample.mp4","selected":null}]'])
 def test_invalid_directory_member_reports_source_and_preserves_manifest(
     tmp_path: Path, contents: str, capsys: pytest.CaptureFixture[str]
@@ -109,6 +121,7 @@ def test_empty_directory_is_not_a_negative_annotation(tmp_path: Path) -> None:
         prepare_evaluation_manifest(tmp_path, tmp_path)
 
 
+@pytest.mark.usefixtures("long_synthetic_media")
 def test_manifest_check_detects_label_and_media_drift_without_writing(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -177,3 +190,67 @@ def test_manifest_cannot_be_written_inside_annotation_directory(
     assert "outside the annotations directory" in capsys.readouterr().err
     assert not output.exists()
     assert source.read_bytes() == before
+
+
+def test_window_ending_after_the_video_fails_preparation_and_check(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # The real 2.719-second fixture checks the media probe end to end, without models.
+    videos = tmp_path / "videos"
+    videos.mkdir()
+    shutil.copyfile(FIXTURE_VIDEO, videos / "clip.webm")
+    source = tmp_path / "annotations" / "clip.webm.json"
+    source.parent.mkdir()
+    manifest = tmp_path / "manifest.json"
+    command = [
+        "prepare-benchmark",
+        str(source.parent),
+        "--videos-dir",
+        str(videos),
+        "--output",
+        str(manifest),
+    ]
+
+    def annotate(end_seconds: float) -> None:
+        row = {"file": "clip.webm", "start_seconds": 0, "end_seconds": end_seconds}
+        source.write_text(json.dumps([{**row, "selected": [[0.5, 1.5]]}]), encoding="utf-8")
+
+    annotate(3.0)
+    with pytest.raises(SystemExit):
+        cli.main(command)
+    error = capsys.readouterr().err
+    assert "window ends at 3.0 s, after the end of clip.webm at 2.719 s" in error
+    assert str(source) in error
+    assert not manifest.exists()
+
+    annotate(2.719)
+    assert cli.main(command) == 0
+    original = manifest.read_bytes()
+    assert cli.main([*command, "--check"]) == 0
+
+    # An approved manifest cannot pass --check once its window exceeds the media.
+    rows = json.loads(original)
+    rows["cases"][0]["end_seconds"] = 3.0
+    rows["cases"][0]["id"] = "clip.webm:0.0-3.0"
+    manifest.write_text(json.dumps(rows), encoding="utf-8")
+    annotate(3.0)
+    with pytest.raises(SystemExit):
+        cli.main([*command, "--check"])
+    assert "after the end of clip.webm" in capsys.readouterr().err
+
+
+def test_media_end_probe_runs_once_per_video(tmp_path: Path) -> None:
+    (tmp_path / "sample.mp4").write_bytes(b"synthetic media")
+    annotations = tmp_path / "annotations"
+    write_annotations(annotations / "a.json")
+    write_annotations(annotations / "b.json", start=20)
+    probed: list[Path] = []
+
+    def media_end(path: Path) -> float:
+        probed.append(path)
+        return 25.0
+
+    with pytest.raises(ValueError, match="window ends at 30.0 s, after the end of sample.mp4"):
+        prepare_evaluation_manifest(annotations, tmp_path, media_end_seconds=media_end)
+    assert probed == [(tmp_path / "sample.mp4").resolve()]
+    assert prepare_evaluation_manifest(annotations, tmp_path)["cases"]

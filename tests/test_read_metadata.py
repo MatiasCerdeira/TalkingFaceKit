@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from talkingfacekit import TalkingFaceSequence
+from talkingfacekit.io.video import inspect_media_end_seconds
 
 FIXTURE = Path(__file__).parent / "fixtures" / "example1.webm"
 
@@ -56,3 +57,14 @@ def test_rejects_malformed_media(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="Could not inspect media file"):
         TalkingFaceSequence.from_video(malformed_path)
+
+
+def test_media_end_covers_the_latest_stream_without_decoding() -> None:
+    assert inspect_media_end_seconds(FIXTURE) == pytest.approx(2.719, abs=0.001)
+
+
+def test_media_end_rejects_undecodable_files(tmp_path: Path) -> None:
+    path = tmp_path / "not-media.mp4"
+    path.write_bytes(b"synthetic bytes")
+    with pytest.raises(ValueError, match="Could not inspect media file"):
+        inspect_media_end_seconds(path)

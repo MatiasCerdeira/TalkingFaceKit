@@ -72,6 +72,50 @@ def inspect_video_metadata(video_path: str | Path) -> VideoMetadata:
         raise ValueError(f"Could not inspect media file {path}: {error}") from error
 
 
+def inspect_media_end_seconds(video_path: str | Path) -> float:
+    """Return the latest presentation end time of a local media file, in source seconds.
+
+    The end is the maximum of every stream's ``start_time + duration`` and the container's
+    ``start_time + duration``, using the timestamps that source-time windows refer to. Streams
+    without a declared duration are skipped. No frames or audio samples are decoded.
+
+    Parameters
+    ----------
+    video_path
+        Path to a local media file.
+
+    Returns
+    -------
+    float
+        Latest declared end timestamp, in seconds on the source timeline.
+
+    Raises
+    ------
+    FileNotFoundError
+        If ``video_path`` does not exist.
+    IsADirectoryError
+        If ``video_path`` refers to a directory.
+    ValueError
+        If the media cannot be inspected or declares no duration.
+    """
+    path = _validate_video_path(video_path)
+    ends: list[float] = []
+    try:
+        with av.open(path) as container:
+            for stream in container.streams:
+                if stream.duration is not None and stream.time_base is not None:
+                    start = stream.start_time or 0
+                    ends.append(float((start + stream.duration) * stream.time_base))
+            if container.duration is not None:
+                start = container.start_time or 0
+                ends.append((start + container.duration) / av.time_base)
+    except av.FFmpegError as error:
+        raise ValueError(f"Could not inspect media file {path}: {error}") from error
+    if not ends:
+        raise ValueError(f"Media file declares no duration: {path}")
+    return max(ends)
+
+
 def stream_video_frames(
     video_path: str | Path,
     *,

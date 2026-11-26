@@ -1208,7 +1208,8 @@ uv run python -m talkingfacekit prepare-benchmark benchmark/annotations \
 
 Para usar la versión compartida, actualizar el repositorio y comprobar que las anotaciones, el
 manifiesto y los videos coincidan. `--check` no escribe archivos y falla si el manifiesto quedó
-desactualizado. La verificación no carga modelos:
+desactualizado. Tanto la generación como `--check` fallan si la ventana de un caso termina después
+del final del video local, por ejemplo con una copia truncada. La verificación no carga modelos:
 
 ```bash
 uv run python -m talkingfacekit prepare-benchmark benchmark/annotations \

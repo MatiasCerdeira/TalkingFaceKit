@@ -6,12 +6,15 @@ import hashlib
 import json
 import math
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import cast
 
 from talkingfacekit.analysis import TalkingFaceSegment, VideoAnalysisResult, decision_regions
+
+# Absorbs float rounding of probed timestamps only; it is not an annotation tolerance.
+_MEDIA_END_EPSILON_SECONDS = 1e-6
 
 
 @dataclass(frozen=True, slots=True)
@@ -274,6 +277,7 @@ def prepare_evaluation_manifest(
     *,
     include_files: frozenset[PurePosixPath] | None = None,
     video_aliases: Mapping[str, str] | None = None,
+    media_end_seconds: Callable[[Path], float] | None = None,
 ) -> dict[str, object]:
     """Build a hashed manifest from simple human annotations without running models.
 
@@ -291,6 +295,10 @@ def prepare_evaluation_manifest(
         ``unmatched_annotation_files`` without requiring those media locally. Default is strict.
     video_aliases
         Explicit annotation filename to local relative filename mapping. Labels are unchanged.
+    media_end_seconds
+        Optional probe returning a local video's latest end timestamp, in source seconds. When
+        given, a window ending after its video is rejected; it is called once per video. When
+        omitted, window ends are not compared with the media.
 
     Returns
     -------
@@ -302,7 +310,8 @@ def prepare_evaluation_manifest(
     FileNotFoundError
         If annotations or a required video are missing.
     TypeError, ValueError
-        If annotations are empty or have invalid paths, intervals, or duplicate cases.
+        If annotations are empty or have invalid paths, intervals, or duplicate cases, or if a
+        window ends after its video according to ``media_end_seconds``.
     """
     root = videos_dir.expanduser().resolve()
     if not root.is_dir():
@@ -317,6 +326,7 @@ def prepare_evaluation_manifest(
     unmatched: set[PurePosixPath] = set()
     seen_ids: set[str] = set()
     known_hashes: dict[Path, str] = {}
+    known_ends: dict[Path, float] = {}
     for location, row in _annotation_rows(annotations_path.expanduser()):
         item = _mapping(row, location)
         unknown = item.keys() - {"file", "start_seconds", "end_seconds", "selected"}
@@ -341,6 +351,14 @@ def prepare_evaluation_manifest(
             raise ValueError(f"video escapes benchmark directory: {file}")
         if not video_path.is_file():
             raise FileNotFoundError(f"benchmark video not found: {video_path}")
+        if media_end_seconds is not None:
+            if video_path not in known_ends:
+                known_ends[video_path] = media_end_seconds(video_path)
+            if window.end_seconds > known_ends[video_path] + _MEDIA_END_EPSILON_SECONDS:
+                raise ValueError(
+                    f"{location} window ends at {window.end_seconds} s, after the end of "
+                    f"{file.as_posix()} at {known_ends[video_path]:.3f} s"
+                )
         if video_path not in known_hashes:
             known_hashes[video_path] = _sha256_file(video_path)
         cases.append(

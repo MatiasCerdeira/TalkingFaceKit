@@ -809,15 +809,19 @@ separately: an empty selection is an explicit reviewed rejection, never a pendin
 `prepare-benchmark` accepts a legacy single JSON list or recursively collects all `.json` files in
 a directory, sorted by relative POSIX path with row order preserved. It validates each source,
 reports its path on malformed JSON/rows, rejects empty inputs and duplicate file/window pairs
-across files, and caches complete-video SHA-256 hashes for repeated windows. The CLI prevents an
-output manifest inside the annotation directory. No identifiers or hashes are entered manually.
+across files, and caches complete-video SHA-256 hashes for repeated windows. The CLI also probes
+each video once through `io.video.inspect_media_end_seconds` (the latest declared stream or
+container end) and rejects a window ending after it, so a truncated shared copy cannot turn missing
+media into scored misses; the core function receives this probe as an injected callable and never
+imports PyAV. The CLI prevents an output manifest inside the annotation directory. No identifiers
+or hashes are entered manually.
 `--check` verifies the existing manifest against freshly prepared cases without writing; annotation
 or media drift fails explicitly. It is mutually exclusive with `--overwrite`. Reviewed label changes
 and the regenerated manifest travel in the same commit; existing runs retain their original labels
 and manifest digest. The manifest schema and the single-list input remain backward compatible.
 
 Explicit source-time windows avoid requiring media cuts or treating estimated stream duration as
-an exact final timestamp. The annotations contain no tags or per-component labels. Verification of
+an exact final timestamp; the declared end is used only as an upper bound for a window. The annotations contain no tags or per-component labels. Verification of
 labels and media hashes runs without loading models; the opt-in benchmark then compares DeepTalk
 candidate runs with human selections by duration and writes a JSON report outside Git. This
 evaluates the current selection stage without claiming that structural candidates are final
