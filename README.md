@@ -60,6 +60,12 @@ intervalo y métricas/gráficos de tiempos y disponibilidad por frame. Una selec
 modelos. SMIRK estima un rostro por imagen y no impone la identidad seleccionada en escenas con
 varias personas; disponibilidad de parámetros no mide exactitud geométrica.
 
+`extraer-flame` sirve para medir tiempos y disponibilidad sobre un análisis ya guardado; no arma
+un dataset. Escribe un `NNNN-nombre.npz` suelto por intervalo y un resumen `flame.json`, sin
+`clip.mp4` ni `segment.json`, y no aplica la validación de fuente e intervalo de
+`export_segments`. Para obtener clips enlazados con sus parámetros usar
+[`export_segments` o `build_dataset`](#exportar-segmentos-con-sus-parámetros-flame).
+
 ## Dirección actual del proyecto
 
 El objetivo principal ya no es asumir que cada entrada es un video de tipo *talking head*. La
