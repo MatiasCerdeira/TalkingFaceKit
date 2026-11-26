@@ -112,12 +112,14 @@ def test_collection_evaluates_only_labeled_windows_and_reuses_data_in_existing_c
     assert clips[0].to_sequence().source is clips[0].source
 
     output = result.save(tmp_path / "demo" / "demo.json")
-    document = json.loads(output.read_text())
+    document = json.loads(output.read_text(encoding="utf-8"))
     assert document["selected_segments"][0]["source"] == str(source)
     assert document["unannotated_videos"] == [str(unannotated)]
     assert document["unmatched_annotation_files"] == ["missing.webm"]
     html = render_benchmark_report(output, videos, output.with_suffix(".html"))
-    payload = json.loads(html.read_text().split("const REPORT = ", 1)[1].split(";\n", 1)[0])
+    payload = json.loads(
+        html.read_text(encoding="utf-8").split("const REPORT = ", 1)[1].split(";\n", 1)[0]
+    )
     assert len(payload["cases"]) == 2
     assert payload["cases"][1]["window"] == [0.5, 1]
     assert payload["overall"]["precision"] == payload["overall"]["recall"] == 1

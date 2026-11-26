@@ -89,7 +89,7 @@ def test_sequence_analysis_has_typed_segments_and_preserves_input(
     assert result.timings.total_seconds >= result.timings.active_speaker_seconds >= 0
 
     output = result.save(tmp_path / "nested" / "analysis.json")
-    saved = json.loads(output.read_text())
+    saved = json.loads(output.read_text(encoding="utf-8"))
     assert saved["interval"] == [10, 18]
     assert saved["selected_intervals"][0]["source_start_seconds"] == 10
     assert saved["score_windows"][0]["raw_scores"] == {"1": 2.0}
@@ -100,7 +100,7 @@ def test_sequence_analysis_has_typed_segments_and_preserves_input(
         deeptalk, "analyze_sequence", lambda *args, **kwargs: pytest.fail("inference")
     )
     html = result.render_report(tmp_path / "analysis.html")
-    assert "structural_policy_passed" in html.read_text()
+    assert "structural_policy_passed" in html.read_text(encoding="utf-8")
     with pytest.raises(FileExistsError):
         result.save(output)
     assert result.save(output, overwrite=True) == output

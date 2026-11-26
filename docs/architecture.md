@@ -300,6 +300,71 @@ previously completed files. This is persistence of progress, not automatic cache
 `VideoAnalysisResult.render_report` renders existing in-memory evidence without model execution,
 referencing unchanged local media. A typed JSON reload API remains deferred.
 
+### Everyday commands and metrics reports
+
+`cli.main` routes the normal help to `user_cli` and keeps the previous command vocabulary under
+`avanzado` and as compatible direct commands. The installed `talkingfacekit` entry point and
+`python -m talkingfacekit` call the same dispatcher. Everyday actions are `analizar`, `medir`,
+`evaluar`, `extraer-flame` and `graficar`; their outputs use fresh run directories by default.
+`settings` validates a small shared TOML file before model construction, rejects unknown keys and
+resolves asset paths against the configuration file. New everyday commands default to ASD plus
+the existing visual policy. Core API and advanced command defaults are unchanged. SyncNet remains
+explicit and is never selected from whether a checkpoint happens to exist.
+
+`workflows` composes existing application operations. Normal analysis uses the measured runner
+once through EOF and saves full analysis JSON and diagnostic HTML after the measured region.
+Measurements use configured bounded samples and repeats with the same analysis configuration.
+The performance schema gains optional selected-segment durations, multivalued decision-reason
+counts and per-video evidence paths. Evidence/report persistence failures propagate, while their
+preceding completed timing checkpoints survive. Scoring uses the existing scoped collection
+evaluation and preserves reviewed annotations and source-hash checks. Additive total/visual stage
+times in saved benchmark cases permit correctly scoped rates; old ASD-only cases retain an
+explicit unavailable total rather than fabricating an end-to-end measurement.
+
+`metrics` reads saved JSON without media/model access and validates numeric/temporal invariants.
+It recomputes weighted rates and selection yield and reuses core evaluation scoring for micro
+human agreement, including ignored regions. F1 uses duration TP/FP/FN; undefined ratios remain
+null. Experiments and phases are summarized independently. `rendering.metrics` consumes these
+values and the already-declared optional Plotly extra to publish offline HTML, CSV and JSON.
+Exports are individually atomic. Charts support browser-side SVG export without an image-export
+runtime dependency. A graph-only action neither executes inference nor rechecks source hashes.
+Atomic JSON and timing/metrics CSV replacement retries Windows lock errors 5/32/33 for at most
+0.56 seconds; other failures propagate immediately. Persistent denial preserves the prior file
+and cleans up the temporary output. Retries never delete a destination or change permissions.
+
+Selected-interval SMIRK extraction verifies stored source hashes before loading the configured
+encoder once. It saves one existing `FlameResult` NPZ per interval and incrementally records frame
+availability and extraction wall time, which includes `extract`'s existing source hashing. No
+face identity is enforced by SMIRK; this limitation is explicit in the CLI and saved summary.
+Empty selections load no encoder. Availability charts do not claim geometric accuracy, and no
+video-normalized FLAME rate is inferred from requested bounds alone.
+
+### Performance measurement
+
+`performance.measure_performance` is an application boundary over the existing `VideoAnalyzer`.
+The `measure-performance` CLI accepts a video or deterministic folder discovery, optional bounded
+source-time samples and repeated sequential passes. It does not change collection scheduling,
+model reuse or selection behavior. Shared runner construction is timed once; source inspection
+and configured analysis are timed per attempt with `perf_counter`. DeepTalk construction remains
+inside each attempt, while a configured SyncNet verifier is reused across the complete run.
+
+The separate version-1 `talkingfacekit.performance` JSON and sibling CSV checkpoint completed
+attempts, errors, stage times, configuration, environment, code revision, source metadata and
+provenance. Source SHA-256 reads occur after all timed inference and are recorded separately.
+Media duration comes from contiguous ASD score-window coverage, including discarded material;
+metadata duration is used only to choose EOF instead of a bounded sample near the reported end.
+Coverage issues remain visible and are excluded from rate estimates. Successful empty selections
+remain valid measurements. Aggregates divide total successful usable processing time by its
+total source duration, separately for first and repeated passes. Linear projections exclude
+shared setup, output persistence, HTML rendering and SMIRK/FLAME extraction.
+
+Output collisions fail before model loading. Per-video exceptions are checkpointed and processing
+continues; setup, persistence and callback exceptions propagate. Interrupted runs retain completed
+attempts. JSON and CSV are individually atomic, not a two-file transaction; JSON is authoritative.
+No additional runtime dependency, global logging configuration in the application runner, public
+analysis-schema change, automatic cache reset or resumption is introduced. The CLI suppresses
+backend Python logging as ordinary video analysis does. See [measurement protocol](performance.md).
+
 ### Evaluation data and the benchmark view
 
 `EvaluationCaseResult` pairs a human `EvaluationCase` with the existing `VideoAnalysisResult`.

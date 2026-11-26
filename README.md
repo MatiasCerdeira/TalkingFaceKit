@@ -4,6 +4,68 @@ TalkingFaceKit es una biblioteca modular en Python para analizar videos y locali
 para datasets de personas hablando. La siguiente etapa integra parámetros de animación facial
 compatibles con FLAME sobre los segmentos seleccionados.
 
+## Qué correr
+
+Preparar una vez el entorno para análisis y gráficos:
+
+```bash
+uv sync --extra active-speaker-deeptalk --extra rendering --inexact
+```
+
+Con los modelos de DeepTalk preparados según la sección del adapter:
+
+| Quiero… | Comando |
+| --- | --- |
+| Analizar un video completo | `uv run --no-sync talkingfacekit analizar video.mp4` |
+| Analizar una carpeta completa | `uv run --no-sync talkingfacekit analizar data/eval/videos` |
+| Medir velocidad con muestras y repeticiones | `uv run --no-sync talkingfacekit medir data/eval/videos` |
+| Evaluar contra anotaciones humanas | `uv run --no-sync talkingfacekit evaluar data/eval/videos` |
+| Graficar resultados guardados | `uv run --no-sync talkingfacekit graficar reports/mi-corrida` |
+| Extraer FLAME de la selección guardada | `uv run --no-sync talkingfacekit extraer-flame reports/mi-analisis` |
+
+`analizar` procesa una vez hasta EOF y guarda evidencia JSON, HTML diagnóstico por video, tiempos
+y gráficos. `medir` usa la misma selección y, por defecto, muestras de hasta 60 segundos con tres
+pasadas. Aceptan video o carpeta. La consola indica la carpeta nueva de salida bajo `reports/`;
+`--salida reports/experimento-01` permite elegir una carpeta nueva o vacía. No se reemplazan corridas.
+
+La configuración compartida está en [`talkingfacekit.toml`](talkingfacekit.toml): ASD + filtro visual
+por defecto, sin SyncNet. Allí se cambian recursividad, duración de muestra, repeticiones, modelos y
+políticas. `--config otro.toml` permite otro experimento; las rutas de modelos se resuelven desde
+el TOML. Las claves desconocidas o inválidas fallan antes de cargar modelos. Los comandos técnicos
+anteriores siguen disponibles directamente y en `talkingfacekit avanzado --help`.
+También sigue disponible `uv run --no-sync python -m talkingfacekit`.
+
+`evaluar` usa `benchmark/manifest.json`; `--anotaciones ruta` permite otro manifiesto, JSON simple
+o carpeta de etiquetas revisadas. Procesa sólo las ventanas anotadas de las fuentes elegidas,
+verifica sus hashes y no modifica etiquetas. Fuentes sin anotaciones y nombres sin coincidencia
+quedan registrados; no se consideran ejemplos negativos.
+
+Cada `graficos/` contiene **`index.html`, `metrics.csv` y `metrics.json`**. El HTML funciona sin
+conexión, incluye tabla y gráficos interactivos y permite descargar cada figura como SVG con el
+botón de cámara ([opciones de exportación de Plotly](https://plotly.com/python/configuration-options/#customizing-modebar-download-plot-button)).
+Para comparar varios resultados sin volver a ejecutar modelos:
+
+```bash
+uv run --no-sync talkingfacekit graficar reports/a/performance.json reports/b/performance.json
+```
+
+Cada archivo y pasada conserva su resumen. Hay gráficos de costo por minuto y etapa, tiempo frente
+a duración, porcentaje conservado y distribución de segmentos. Los motivos de descarte aparecen
+cuando están registrados. Precisión, recall y F1 sólo se calculan con anotaciones humanas;
+conservar más material no implica mayor precisión. Ver el [protocolo de métricas](docs/performance.md).
+
+`extraer-flame` requiere los extras y modelos SMIRK descritos más abajo. Reutiliza un encoder para
+los intervalos seleccionados guardados y verifica los hashes de los videos. Guarda un NPZ por
+intervalo y métricas/gráficos de tiempos y disponibilidad por frame. Una selección vacía no carga
+modelos. SMIRK estima un rostro por imagen y no impone la identidad seleccionada en escenas con
+varias personas; disponibilidad de parámetros no mide exactitud geométrica.
+
+`extraer-flame` sirve para medir tiempos y disponibilidad sobre un análisis ya guardado; no arma
+un dataset. Escribe un `NNNN-nombre.npz` suelto por intervalo y un resumen `flame.json`, sin
+`clip.mp4` ni `segment.json`, y no aplica la validación de fuente e intervalo de
+`export_segments`. Para obtener clips enlazados con sus parámetros usar
+[`export_segments` o `build_dataset`](#exportar-segmentos-con-sus-parámetros-flame).
+
 ## Dirección actual del proyecto
 
 El objetivo principal ya no es asumir que cada entrada es un video de tipo *talking head*. La
@@ -1064,6 +1126,68 @@ uv run python -m talkingfacekit render-mesh `
   --output outputs\example1-mesh-depth-2.html `
   --depth-scale 2.0
 ```
+
+### Medir tiempos para el informe
+
+`measure-performance` mide el mismo análisis que `analyze-video`, sobre un video o una carpeta,
+sin anotaciones humanas. Guarda JSON y un CSV con una fila por intento, actualizados después de
+cada video. No agrega dependencias. Preparar primero el entorno y los modelos de DeepTalk según
+la sección del adapter; `--no-sync` conserva el entorno ya preparado.
+
+Por defecto analiza los primeros 60 segundos y hace tres pasadas secuenciales:
+
+```powershell
+$env:DEEPTALK_ASD_OFFLINE = "1"
+uv run --no-sync python -m talkingfacekit measure-performance `
+  "data/eval/videos/How-to-start.mp4" --visual-filter `
+  --output reports/performance/video-60s.json
+```
+
+Para medir una muestra de cada video de la carpeta y proyectar 600 minutos de material:
+
+```powershell
+uv run --no-sync python -m talkingfacekit measure-performance data/eval/videos `
+  --duration-seconds 60 --repetitions 3 --visual-filter --estimate-minutes 600 `
+  --output reports/performance/folder-60s.json
+```
+
+`--recursive` incluye subcarpetas; `--full-video` procesa hasta EOF en lugar de muestrear.
+`--start-seconds 120` permite probar otra zona de los videos. Si la metadata indica que una muestra
+alcanza el final, se pide EOF; la duración usada en los cálculos proviene de las ventanas realmente
+analizadas, no de la duración estimada del contenedor. Un archivo que falla queda registrado y el
+siguiente se procesa; el comando devuelve código 1 si hubo errores. Las fallas y las coberturas A/V
+incompletas no entran en la estimación. Una selección vacía sí cuenta como análisis exitoso.
+Un Ctrl+C conserva los intentos ya completados. Reanudar automáticamente todavía no está disponible.
+Usar un nombre nuevo por experimento; `--overwrite` permite reemplazar explícitamente JSON y CSV.
+
+El JSON incluye equipo, versiones, commit/estado del código, configuración, metadata, hashes fuente,
+duraciones y tiempos por etapa. El CSV permite calcular tablas y gráficos en una hoja de cálculo.
+Los resúmenes separan `first_pass` de `repeat` y muestran mediana, mínimo, máximo y desviación
+estándar muestral de las tasas individuales. La tasa agregada se pondera por duración:
+
+```text
+RTF = suma(segundos de procesamiento) / suma(segundos de video analizado)
+segundos por minuto de video = RTF × 60
+tiempo estimado de carpeta = minutos de material × segundos por minuto de video
+```
+
+Por ejemplo, **120 s/min** equivalen a un RTF de **2**: una hora de video llevaría aproximadamente
+dos horas de procesamiento. Es un ejemplo aritmético, no una medición del proyecto.
+`processing_seconds` incluye inspección y análisis, incluida la creación de DeepTalk por video.
+`runner_initialization_seconds` se registra una sola vez por corrida e incluye la construcción
+compartida de SyncNet cuando está habilitada; se suma una sola vez al presupuestar una carpeta.
+Hashes, registros, reportes HTML y extracción SMIRK/FLAME quedan fuera de las tasas.
+`run_wall_seconds` incluye el trabajo de la corrida hasta preparar su último checkpoint; la escritura
+final y el arranque del intérprete/uv quedan fuera de ese reloj.
+
+Para medir con sincronización, agregar `--syncnet-model models/syncnet_v2.model`, con su extra y
+checkpoint ya preparados. Sus tiempos dependen también de cuántos segundos candidatos genere ASD;
+el CSV registra `synchronization_candidate_seconds`. Comparar siempre la misma configuración.
+Las repeticiones comparten proceso y SyncNet; DeepTalk vuelve a crearse en cada video. La primera
+pasada no garantiza cachés frías. Las pruebas cortas amortizan poco la carga de modelos; para el
+informe conviene contrastar ventanas de 30, 60 y 120 segundos, distintos tipos de escena y algunas
+corridas completas. La proyección es lineal y aproximada: no incluye los costos de salida ni predice
+paralelismo. Ver el [protocolo de medición](docs/performance.md).
 
 ### Benchmark con selecciones humanas
 

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TalkingFaceKit · métricas</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef3f7;color:#183044;font:16px/1.6 system-ui,sans-serif}main{max-width:1440px;margin:auto;padding:38px 28px}header{border-bottom:3px solid #0d9488;padding-bottom:24px}h1{font-size:34px;line-height:1.2;letter-spacing:-1px;margin:12px 0}h2{font-size:25px;margin-bottom:3px}h3{margin:0 0 8px;font-size:17px}p{margin:8px 0}.eyebrow{font-size:12px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:#08786f}.lead{max-width:850px;color:#476175}.links{display:flex;gap:12px;flex-wrap:wrap;margin-top:18px}.links a{display:inline-block;background:#183044;color:white;padding:8px 16px;border-radius:6px;text-decoration:none;font-weight:600}section{margin-top:36px;padding:26px;background:white;border:1px solid #d8e1e8;border-radius:10px}.path{font-size:13px;color:#607487;overflow-wrap:anywhere}.summaries{display:flex;gap:16px;flex-wrap:wrap;margin:22px 0}.summary{background:#f1f7fa;border-left:4px solid #0d9488;padding:16px 20px;flex:1;min-width:270px}.summary p{font-size:14px;overflow-wrap:anywhere}.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,480px),1fr));gap:18px}.chart{min-width:0;border:1px solid #e2e8ee;border-radius:6px;overflow:hidden}.table-wrap{overflow-x:auto;margin-top:24px}table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:10px;border-bottom:1px solid #e2e8ee}th{background:#f1f7fa}details{margin-top:22px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}.notes{border-left:4px solid #2563eb;padding:12px 20px;margin-top:24px;background:#e7effb;font-size:14px}.error{padding:20px;color:#9a3412}@media print{body{background:white}main{padding:0}.links{display:none}section{break-inside:avoid}.charts{display:block}.chart{break-inside:avoid;margin-bottom:12px}}
+</style>
+</head>
+<body><main>
+<header><span class="eyebrow">TalkingFaceKit / resultados guardados</span><h1>Tiempo, selección y acuerdo humano</h1><p class="lead">Compará los intentos, identificá costos por etapa y exportá gráficos con el botón de cámara. Todos los datos provienen de registros locales; esta página no ejecuta modelos.</p><div class="links"><a href="metrics.csv" download>Descargar tabla CSV</a><a href="metrics.json" download>Descargar métricas JSON</a></div></header>
+<div class="notes"><b>Cómo leer estos gráficos.</b> s/min y RTF se ponderan por duración; los fallos, la cobertura A/V incompleta y los tiempos desconocidos se excluyen. Las repeticiones acumulan duración de intentos, no material único. El porcentaje conservado mide selección, no precisión. Precisión, recall y F1 sólo aparecen con anotaciones humanas; N/D significa que el dato no está disponible o el cociente no está definido. Cada archivo y pasada se resume por separado. Las etapas registradas pueden no cubrir todo el tiempo total. Los motivos son conteos multietiqueta, no porcentajes del video.</div>
+<!--SECTIONS-->
+</main><script><!--PLOTLY--></script><script id="metrics-figures" type="application/json"><!--FIGURES--></script>
+<script>
+const figures = JSON.parse(document.getElementById('metrics-figures').textContent);
+Promise.all(figures.map(figure => Plotly.newPlot(figure.id, figure.data, figure.layout, {
+  responsive:true, displaylogo:false, displayModeBar:true,
+  toImageButtonOptions:{format:'svg',filename:figure.id,height:null,width:null}
+}))).catch(error => {
+  const note=document.createElement('p');note.className='error';
+  note.textContent=`No se pudieron dibujar los gráficos: ${error.message}. La tabla y los datos exportados siguen disponibles.`;
+  document.querySelector('main').prepend(note);
+});
+</script></body></html>

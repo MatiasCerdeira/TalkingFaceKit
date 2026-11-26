@@ -76,12 +76,12 @@ def test_sync_rejection_reaches_json_html_and_benchmark(
         )
         == 0
     )
-    saved = json.loads(output.read_text())
+    saved = json.loads(output.read_text(encoding="utf-8"))
     assert saved["source_sha256"] == hashlib.sha256(fixture.read_bytes()).hexdigest()
     assert saved["candidate_runs"][0]["status"] == "candidate"
     assert saved["synchronization"]["decisions"][0]["status"] == "rejected"
-    assert '"estimated_offset_seconds":0.32' in html.read_text()
-    assert "DESCARTAR POR DESFASE" in html.read_text()
+    assert '"estimated_offset_seconds":0.32' in html.read_text(encoding="utf-8")
+    assert "DESCARTAR POR DESFASE" in html.read_text(encoding="utf-8")
     manifest = tmp_path / "manifest.json"
     manifest.write_text(
         json.dumps(
@@ -116,7 +116,7 @@ def test_sync_rejection_reaches_json_html_and_benchmark(
         )
         == 0
     )
-    case = json.loads(benchmark.read_text())["cases"][0]
+    case = json.loads(benchmark.read_text(encoding="utf-8"))["cases"][0]
     assert case["predicted"] == []
     assert case["synchronization"] == asdict(verification) | {
         "windows": [asdict(window) | {"reason_codes": ["audio_video_offset"]}],

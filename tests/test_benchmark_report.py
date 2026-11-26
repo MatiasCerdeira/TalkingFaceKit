@@ -174,7 +174,7 @@ def test_report_keeps_diagnostics_and_escapes_script_content(tmp_path: Path) -> 
     }
     result.write_text(json.dumps(document))
     output = render_benchmark_report(result, videos, tmp_path / "report.html")
-    assert str(case["id"]) not in output.read_text()
+    assert str(case["id"]) not in output.read_text(encoding="utf-8")
     actual = read_payload(output)["cases"][0]
     assert actual["id"] == case["id"]
     diagnostic = actual["diagnostics"]
@@ -207,20 +207,20 @@ def test_rejects_invalid_run_without_replacing_an_existing_report(
     output.write_text("previous report")
     with pytest.raises((ValueError, TypeError)):
         render_benchmark_report(result, videos, output, overwrite=True)
-    assert output.read_text() == "previous report"
+    assert output.read_text(encoding="utf-8") == "previous report"
 
 
 def test_verifies_hashes_and_requires_explicit_overwrite(tmp_path: Path) -> None:
     result, videos, _ = write_result(tmp_path)
     output = render_benchmark_report(result, videos, tmp_path / "report.html")
-    previous = output.read_text()
+    previous = output.read_text(encoding="utf-8")
     with pytest.raises(FileExistsError):
         render_benchmark_report(result, videos, output)
     assert render_benchmark_report(result, videos, output, overwrite=True) == output
     (videos / "entrevista ágil.webm").write_bytes(b"changed video")
     with pytest.raises(ValueError, match="SHA-256 mismatch"):
         render_benchmark_report(result, videos, output, overwrite=True)
-    assert output.read_text() == previous
+    assert output.read_text(encoding="utf-8") == previous
 
 
 def test_multiple_windows_of_one_video_keep_distinct_cases_and_global_metrics(

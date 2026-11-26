@@ -1,0 +1,24 @@
+# Shared defaults for analizar, medir and extraer-flame.
+# Relative model paths resolve against this file's directory.
+[analysis]
+visual_filter = true
+recursive = false
+# Enable synchronization explicitly after preparing the optional extra and checkpoint:
+# syncnet_model = "models/syncnet_v2.model"
+
+[measurement]
+sample_seconds = 60
+repetitions = 3
+
+[smirk]
+checkpoint = "models/smirk/SMIRK_em1.pt"
+landmarker = "models/face_landmarker.task"
+device = "cpu"
+
+# Advanced policy keys use the same names and units as the Python contracts.
+# [candidate_policy]
+# minimum_duration_seconds = 2.0
+# [visual_policy]
+# maximum_absolute_yaw_degrees = 70.0
+# [synchronization_policy]
+# tolerance_seconds = 0.08
