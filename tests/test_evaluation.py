@@ -8,6 +8,7 @@ from talkingfacekit import cli
 from talkingfacekit.evaluation import (
     EvaluationCase,
     EvaluationInterval,
+    EvaluationMetrics,
     combine_evaluation_metrics,
     load_evaluation_cases,
     prepare_evaluation_manifest,
@@ -161,6 +162,125 @@ def test_scores_seconds_and_excludes_ignored_regions() -> None:
     assert metrics.recall == pytest.approx(3 / 4)
 
 
+def _case(
+    window: tuple[float, float],
+    selected: tuple[tuple[float, float], ...],
+    ignored: tuple[tuple[float, float], ...] = (),
+) -> EvaluationCase:
+    return EvaluationCase(
+        case_id="synthetic",
+        file=PurePosixPath("synthetic.mp4"),
+        sha256="0" * 64,
+        window=EvaluationInterval(*window),
+        selected=tuple(EvaluationInterval(*item) for item in selected),
+        ignored=tuple(EvaluationInterval(*item) for item in ignored),
+    )
+
+
+def _intervals(*pairs: tuple[float, float]) -> tuple[EvaluationInterval, ...]:
+    return tuple(EvaluationInterval(*pair) for pair in pairs)
+
+
+def _strict_reference(
+    case: EvaluationCase, predicted: tuple[EvaluationInterval, ...]
+) -> EvaluationMetrics:
+    """Strict scoring formula as written before the boundary collar existed."""
+
+    def overlap(
+        left: tuple[EvaluationInterval, ...], right: tuple[EvaluationInterval, ...]
+    ) -> float:
+        total, i, j = 0.0, 0, 0
+        while i < len(left) and j < len(right):
+            total += max(
+                0.0,
+                min(left[i].end_seconds, right[j].end_seconds)
+                - max(left[i].start_seconds, right[j].start_seconds),
+            )
+            if left[i].end_seconds <= right[j].end_seconds:
+                i += 1
+            else:
+                j += 1
+        return total
+
+    predicted_seconds = sum(item.duration_seconds for item in predicted) - overlap(
+        predicted, case.ignored
+    )
+    selected_seconds = sum(item.duration_seconds for item in case.selected)
+    true_positive = overlap(predicted, case.selected)
+    return EvaluationMetrics(
+        true_positive,
+        max(0.0, predicted_seconds - true_positive),
+        max(0.0, selected_seconds - true_positive),
+        sum(item.duration_seconds for item in case.ignored),
+        true_positive / predicted_seconds if predicted_seconds > 0 else None,
+        true_positive / selected_seconds if selected_seconds > 0 else None,
+    )
+
+
+@pytest.mark.parametrize(
+    ("case", "predicted"),
+    [
+        (
+            _case((0, 20), ((2, 6), (6, 9), (14, 20)), ((11, 12),)),
+            _intervals((1.5, 8.5), (10, 13), (14.25, 20)),
+        ),
+        (_case((0.1, 7.3), ((0.1, 1.7), (2.9, 3.3)), ((4.1, 4.4), (4.4, 5.0))), ()),
+        (
+            _case((30, 120), ((31.04, 39.96), (57.0, 58.5)), ((60.0, 61.1),)),
+            _intervals((30.0, 33.33), (35.12, 58.0), (60.5, 119.97)),
+        ),
+        (_case((0, 5), ()), _intervals((1, 3))),
+    ],
+)
+def test_zero_collar_reproduces_the_strict_metrics_exactly(
+    case: EvaluationCase, predicted: tuple[EvaluationInterval, ...]
+) -> None:
+    expected = _strict_reference(case, predicted)
+    assert score_evaluation_case(case, predicted) == expected
+    assert score_evaluation_case(case, predicted, boundary_collar_seconds=0.0) == expected
+
+
+def test_collar_ignores_time_near_borders_of_merged_human_runs() -> None:
+    # Borders are 2 and 9 (6 joins two touching intervals) and 14 and the window edge 20.
+    case = _case((0, 20), ((2, 6), (6, 9), (14, 20)), ((11, 12),))
+    predicted = _intervals((1.5, 8.5), (10, 13), (14.25, 20))
+    strict = score_evaluation_case(case, predicted)
+    assert (strict.true_positive_seconds, strict.false_positive_seconds) == (12.25, 2.5)
+    assert strict.false_negative_seconds == 0.75
+
+    metrics = score_evaluation_case(case, predicted, boundary_collar_seconds=0.5)
+
+    assert metrics.true_positive_seconds == pytest.approx(11.0)
+    assert metrics.false_positive_seconds == pytest.approx(2.0)
+    assert metrics.false_negative_seconds == pytest.approx(0.0)
+    assert metrics.ignored_seconds == pytest.approx(4.5)
+    assert metrics.precision == pytest.approx(11 / 13)
+    assert metrics.recall == pytest.approx(1.0)
+
+
+def test_collar_is_clipped_to_the_window_and_overlapping_collars_count_once() -> None:
+    clipped = score_evaluation_case(
+        _case((10, 20), ((10, 12),)), _intervals((10, 13)), boundary_collar_seconds=0.5
+    )
+    assert clipped.ignored_seconds == pytest.approx(1.5)
+    assert clipped.true_positive_seconds == pytest.approx(1.0)
+    assert clipped.false_positive_seconds == pytest.approx(0.5)
+    assert clipped.false_negative_seconds == pytest.approx(0.0)
+
+    short = score_evaluation_case(
+        _case((0, 5), ((2, 2.6),)), _intervals((2, 2.6)), boundary_collar_seconds=0.5
+    )
+    assert short.ignored_seconds == pytest.approx(1.6)
+    assert short.true_positive_seconds == pytest.approx(0.0)
+    assert short.precision is None and short.recall is None
+
+
+@pytest.mark.parametrize("collar", [-0.1, float("nan"), float("inf")])
+def test_collar_must_be_finite_and_non_negative(collar: float) -> None:
+    with pytest.raises(ValueError, match="boundary_collar_seconds"):
+        score_evaluation_case(_case((0, 5), ((1, 2),)), (), boundary_collar_seconds=collar)
+
+
 def test_negative_only_case_reports_undefined_recall() -> None:
     case = EvaluationCase(
         case_id="negative",
@@ -278,7 +398,12 @@ def test_cli_verifies_then_scores_without_real_models(
     assert report["cases"][0]["diagnostics"]["candidate_runs"][0]["reason_codes"] == [
         "structural_policy_passed"
     ]
-    assert "overall: precision=100.0% recall=100.0%" in capsys.readouterr().out
+    assert report["boundary_collar_seconds"] == 0.5
+    assert report["overall_with_boundary_collar"]["precision"] is None
+    assert report["cases"][0]["metrics_with_boundary_collar"]["ignored_seconds"] == 1.0
+    output = capsys.readouterr().out
+    assert "overall: precision=100.0% recall=100.0%" in output
+    assert "overall ignoring ±0.5s at human borders (secondary)" in output
 
     assert (
         cli.main(

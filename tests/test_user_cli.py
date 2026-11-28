@@ -162,6 +162,21 @@ def test_configuration_paths_are_relative_to_file_and_typos_fail_early(tmp_path:
             load_workflow_settings(config)
 
 
+def test_configuration_sets_the_expected_sync_offset(tmp_path: Path) -> None:
+    config = tmp_path / "options.toml"
+    config.write_text(
+        '[analysis]\nsyncnet_model="sync.model"\n'
+        "[synchronization_policy]\nexpected_offset_seconds=0.0\n",
+        encoding="utf-8",
+    )
+    policy = load_workflow_settings(config).analysis.synchronization_policy
+    assert policy.expected_offset_seconds == 0.0
+    config.write_text('[analysis]\nsyncnet_model="sync.model"\n', encoding="utf-8")
+    assert load_workflow_settings(
+        config
+    ).analysis.synchronization_policy.expected_offset_seconds == (0.08)
+
+
 def test_empty_selection_flame_loads_no_model(
     runner: list[AnalysisConfig],
     tmp_path: Path,

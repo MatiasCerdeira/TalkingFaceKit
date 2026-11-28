@@ -863,7 +863,13 @@ uv run python -m talkingfacekit render-benchmark reports/visual/benchmark-run01.
 ```
 
 La misma inferencia produce `predicted_before_visual_filter`, `metrics_before_visual_filter`
-y `overall_before_visual_filter`, además de las predicciones y métricas posteriores. El comparador
+y `overall_before_visual_filter`, además de las predicciones y métricas posteriores. Como métrica
+**secundaria**, `metrics_with_boundary_collar` y `overall_with_boundary_collar` no puntúan el tiempo
+a ±`boundary_collar_seconds` (0.5 s) de cada borde humano, porque las anotaciones son a segundos
+enteros. Los bordes son el inicio y el fin de cada tramo seleccionado después de unir tramos
+contiguos, incluidos los que coinciden con el borde de la ventana; el collar se recorta a la ventana
+y se excluye como `ignore`. Las métricas estrictas (`metrics`, `overall`) siguen siendo las
+principales. El comparador
 recalcula las métricas desde los intervalos guardados, muestra una banda **Antes visual**, los
 límites y motivos de cada decisión. Los archivos antiguos siguen siendo legibles. Los valores
 porcentuales evalúan utilidad temporal contra estas anotaciones, no exactitud angular o mirada.
@@ -908,10 +914,18 @@ descarga automáticamente ni se guarda en Git. La atribución del código adapta
 
 Un offset **positivo** significa que el audio llega **tarde** respecto de la boca. Las mediciones
 se expresan en segundos y tienen pasos de 40 ms; la confianza es una diferencia cruda de distancias,
-no una probabilidad. Los defaults experimentales son tolerancia de ±80 ms y confianza mínima de
-3.0, configurables con `--sync-tolerance-ms` y `--sync-minimum-confidence`. El rango buscado es de
-±1 segundo (`--sync-maximum-offset-seconds`), reducido en ventanas cortas para conservar al menos
-un segundo de evidencia común a todos los desplazamientos. Un óptimo en el borde queda incierto.
+no una probabilidad. Los defaults experimentales son tolerancia de ±80 ms **centrada en +80 ms**
+y confianza mínima de 3.0: una ventana pasa si su offset está entre 0 y +160 ms. Se configuran con
+`--sync-tolerance-ms`, `--sync-expected-offset-ms` y `--sync-minimum-confidence` (en el TOML,
+`tolerance_seconds`, `expected_offset_seconds` y `minimum_confidence`). El centro de +80 ms es la
+mediana de las 76 ventanas medibles de los 14 casos de ajuste del benchmark v2 y coincide con el
+clip sin desplazar del experimento controlado; `--sync-expected-offset-ms 0` recupera la tolerancia
+simétrica anterior (±80 ms alrededor de cero). El efecto sobre el benchmark está en
+[el benchmark final](docs/research/benchmark_final.md). **El centro sólo cambia la selección: el clip
+exportado conserva el audio original**, así que puede llegar con hasta 160 ms de audio tarde. El
+rango buscado es de ±1 segundo (`--sync-maximum-offset-seconds`), reducido en ventanas cortas para
+conservar al menos un segundo de evidencia común a todos los desplazamientos. Un óptimo en el borde
+queda incierto.
 
 Las ventanas particionan completamente cada candidato, con un máximo de 5 segundos y mínimo de
 2 segundos para intentar medir. Nunca se unen a través de un corte ni otra identidad. Un desfase

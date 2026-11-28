@@ -4,7 +4,11 @@ from dataclasses import asdict
 from importlib.metadata import version
 from pathlib import Path
 
-from talkingfacekit.evaluation import EvaluationCaseResult, EvaluationResult
+from talkingfacekit.evaluation import (
+    BOUNDARY_COLLAR_SECONDS,
+    EvaluationCaseResult,
+    EvaluationResult,
+)
 from talkingfacekit.io.analysis import _validate_output_path, _write_json
 from talkingfacekit.io.provenance import code_revision
 
@@ -45,6 +49,8 @@ def save_evaluation_result(
             "cases": [_case_document(case) for case in result.cases],
             "overall": asdict(result.metrics),
             "overall_before_visual_filter": asdict(result.metrics_before_visual_filter),
+            "boundary_collar_seconds": BOUNDARY_COLLAR_SECONDS,
+            "overall_with_boundary_collar": asdict(result.metrics_with_boundary_collar),
             "syncnet_initialization_seconds": result.syncnet_initialization_seconds,
             "selected_segments": [
                 {
@@ -82,6 +88,7 @@ def _case_document(case: EvaluationCaseResult) -> dict[str, object]:
         ],
         "metrics_before_visual_filter": asdict(case.metrics_before_visual_filter),
         "metrics": asdict(case.metrics),
+        "metrics_with_boundary_collar": asdict(case.metrics_with_boundary_collar),
         "backend_version": evidence.provenance.backend_version,
         "candidate_policy": asdict(evidence.candidate_policy),
         "issues": list(evidence.issues),

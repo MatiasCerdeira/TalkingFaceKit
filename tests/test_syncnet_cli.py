@@ -163,3 +163,37 @@ def test_custom_sync_thresholds_require_a_model(monkeypatch: pytest.MonkeyPatch)
     with pytest.raises(SystemExit) as error:
         cli.main(["analyze-video", "missing.webm", "--sync-tolerance-ms", "120"])
     assert error.value.code == 2
+
+
+@pytest.mark.parametrize(("argument", "expected"), [(None, 0.08), ("0", 0.0), ("-40", -0.04)])
+def test_cli_passes_the_expected_sync_offset_to_the_verifier(
+    monkeypatch: pytest.MonkeyPatch, argument: str | None, expected: float
+) -> None:
+    fixture = Path(__file__).parent / "fixtures" / "example1.webm"
+    raw = DeepTalkAnalysisResult(
+        (), (), (DeepTalkScoreWindow(0, 10, {1: 2.0}),), DeepTalkAnalysisProvenance("0.3.1")
+    )
+    monkeypatch.setattr(deeptalk, "analyze_sequence", lambda sequence, **kwargs: raw)
+    policies: list[SynchronizationPolicy] = []
+
+    class FakeVerifier:
+        initialization_seconds = 0.1
+
+        def __init__(self, path: Path, *, policy: SynchronizationPolicy) -> None:
+            policies.append(policy)
+
+        def verify(
+            self, sequence: TalkingFaceSequence, result: DeepTalkAnalysisResult
+        ) -> SynchronizationResult:
+            return SynchronizationResult(policies[-1], (), (), "a" * 64, 0.0)
+
+    monkeypatch.setattr(syncnet, "SyncNetVerifier", FakeVerifier)
+    extra = [] if argument is None else ["--sync-expected-offset-ms", argument]
+    assert cli.main(["analyze-video", str(fixture), "--syncnet-model", "x.model", *extra]) == 0
+    assert policies == [SynchronizationPolicy(expected_offset_seconds=expected)]
+
+
+def test_custom_expected_sync_offset_requires_a_model() -> None:
+    with pytest.raises(SystemExit) as error:
+        cli.main(["analyze-video", "missing.webm", "--sync-expected-offset-ms", "0"])
+    assert error.value.code == 2

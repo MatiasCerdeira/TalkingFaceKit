@@ -369,6 +369,13 @@ backend Python logging as ordinary video analysis does. See [measurement protoco
 
 `EvaluationCaseResult` pairs a human `EvaluationCase` with the existing `VideoAnalysisResult`.
 Its predictions and metrics derive from those values using the existing scoring rules.
+Strict duration-weighted metrics are the primary result. A secondary metric ignores
+`BOUNDARY_COLLAR_SECONDS` (±0.5 s) around each human border, because labels use whole seconds:
+borders are the start and end of each maximal selected run (touching intervals are one run, and a
+border on the window edge counts), and each collar is clipped to the window and excluded from
+predictions and labels exactly like `ignore`. A zero collar reproduces the strict metrics exactly.
+Saved results add `metrics_with_boundary_collar`, `overall_with_boundary_collar` and
+`boundary_collar_seconds`; the comparator and metric charts keep scoring strictly.
 `EvaluationResult` aggregates cases, metrics and `TalkingFaceSegment` references independently of
 presentation. `processing.evaluate_benchmark` owns sequential execution, source-hash verification
 and window clipping; the CLI delegates to it, retaining argument validation and console formatting.
@@ -417,8 +424,19 @@ sampling gaps and missing face evidence also prevent a confident measurement.
 
 Positive public offset means late audio, verified with injected PCM delays. Resolution is one
 25 Hz frame (40 ms), not sample-accurate lip alignment. Raw confidence is median search distance
-minus best distance, not a probability. Initial ±80 ms / confidence 3.0 thresholds are experimental
+minus best distance, not a probability. The ±80 ms / confidence 3.0 thresholds are experimental
 and configurable; neither correct metadata nor a positive ASD score guarantees synchronization.
+A confident window passes when `|offset - expected_offset_seconds| <= tolerance_seconds`, inclusive.
+The default center is +80 ms, so the default accepted range is 0 to +160 ms. The center is the
+median of the 76 measurable windows of the 14 benchmark v2 tuning cases (no held-out window was
+used); `niño` and `niño22` were then moved to tuning because the idea came from their errors. It
+equals the offset of the unshifted Piers clip in the controlled delay experiment
+([SyncNet verification](research/syncnet_verification.md)); it is a property of this adaptation's
+measurements, not an independently annotated zero. Saved policies without `expected_offset_seconds`
+were centered on zero and must be read with `expected_offset_seconds=0.0`, not the new default.
+**Centering changes selection only: it does not advance the audio of exported clips**, which keep
+the source timing and can therefore carry up to 160 ms of late audio. `0.0` restores the original
+symmetric tolerance. The searched range must exceed `|expected_offset_seconds| + tolerance_seconds`.
 Any confident out-of-tolerance window rejects its candidate; all windows must pass to retain it.
 Incomplete or uncertain measurements are excluded from automatic selection. Conflicting reliable
 offsets suppress the global estimate, preserving each window for a future optional repair.

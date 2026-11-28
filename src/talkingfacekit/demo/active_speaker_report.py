@@ -817,7 +817,10 @@ _REPORT_TEMPLATE = r"""<!doctype html>
       const sync = REPORT.synchronization;
       if (!sync) return;
       document.getElementById("sync-panel").hidden = false;
-      document.getElementById("sync-note").textContent = `${sync.backend} · ${sync.elapsed_seconds.toFixed(2)} s de verificación · tolerancia ±${(sync.policy.tolerance_seconds * 1000).toFixed(0)} ms · confianza mínima ${sync.policy.minimum_confidence}. Offset positivo: audio atrasado. Los casos inciertos quedan fuera de la selección automática. La etapa visual se informa por separado; mirada ocular y calidad de imagen no se certifican.`;
+      // Results saved before expected_offset_seconds existed were centered on zero.
+      const expectedMs = (sync.policy.expected_offset_seconds ?? 0) * 1000;
+      const center = Math.abs(expectedMs) < 0.5 ? "" : `${expectedMs > 0 ? "+" : ""}${expectedMs.toFixed(0)} `;
+      document.getElementById("sync-note").textContent = `${sync.backend} · ${sync.elapsed_seconds.toFixed(2)} s de verificación · tolerancia ${center}±${(sync.policy.tolerance_seconds * 1000).toFixed(0)} ms · confianza mínima ${sync.policy.minimum_confidence}. Offset positivo: audio atrasado. Los casos inciertos quedan fuera de la selección automática. La etapa visual se informa por separado; mirada ocular y calidad de imagen no se certifican.`;
       const list = document.getElementById("sync-windows");
       for (const item of sync.windows) {
         const row = document.createElement("button");

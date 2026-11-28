@@ -393,7 +393,7 @@ def measure_feature_offset(
         reasons.append("sync_search_boundary")
     if reasons:
         status: SyncStatus = "uncertain"
-    elif abs(offset) > policy.tolerance_seconds + 1e-9:
+    elif not policy.accepts_offset(offset):
         status = "offset_detected"
         reasons.append("audio_video_offset")
     else:

@@ -1,5 +1,9 @@
 # Benchmark v2: resultados para el informe
 
+> **Reemplazado por el [benchmark final](benchmark_final.md)**, que adopta como default la variante
+> de SyncNet centrada en +80 ms analizada abajo y agrega una métrica secundaria con collar. Este
+> documento queda como registro de la corrida con tolerancia simétrica.
+
 Corrida del 26 de noviembre de 2026, **recalculada el mismo día** después de corregir la ventana de
 `Mastering Street Interviews.mp4` (ver [corrección de datos](#corrección-de-datos-mastering-street-interviews)).
 Los artefactos de la corrida (JSON de evaluación, comparador HTML, gráficos y logs) no se versionan:
