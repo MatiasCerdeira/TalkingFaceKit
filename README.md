@@ -920,7 +920,8 @@ y confianza mínima de 3.0: una ventana pasa si su offset está entre 0 y +160 m
 `tolerance_seconds`, `expected_offset_seconds` y `minimum_confidence`). El centro de +80 ms es la
 mediana de las 76 ventanas medibles de los casos de ajuste del benchmark y coincide con el clip sin
 desplazar del experimento controlado; `--sync-expected-offset-ms 0` recupera la tolerancia
-simétrica anterior (±80 ms alrededor de cero). **El centro sólo cambia la selección: el clip
+simétrica anterior (±80 ms alrededor de cero). El efecto sobre el benchmark está en
+[el benchmark final](docs/research/benchmark_final.md). **El centro sólo cambia la selección: el clip
 exportado conserva el audio original**, así que puede llegar con hasta 160 ms de audio tarde. El
 rango buscado es de ±1 segundo (`--sync-maximum-offset-seconds`), reducido en ventanas cortas para
 conservar al menos un segundo de evidencia común a todos los desplazamientos. Un óptimo en el borde
