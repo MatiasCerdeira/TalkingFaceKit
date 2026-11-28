@@ -250,11 +250,16 @@ file is bundled, and no runtime dependency is added.
 GNM has no image estimator, so `fit(result, landmarks)` retargets an existing reconstruction: it
 consumes a 68-point iBUG `FaceLandmarkTrack` in meters with GNM's axes, on the result's exact
 timeline and mask, such as `FlameDecoder.landmarks`. GNM itself does not import FLAME. Each
-estimated frame alternates, a fixed ten times, a Kabsch rigid alignment of GNM's bind-pose
-landmarks with ridge least squares over all 636 identity and expression coefficients, including
-root pose correctives at the landmarks. Ridge weights squared coefficients against squared
-millimeter residuals; components without landmark influence (teeth, tongue, eyeballs) remain near
-zero and unobserved. The rigid rotation becomes the neck rotation and the translation is
+estimated frame runs ten iterations: a Kabsch rigid alignment of GNM's bind-pose landmarks, then
+ridge least squares over all 636 identity and expression coefficients solved jointly with a
+linearized rigid correction, including root pose correctives at the landmarks. The rigid
+unknowns are eliminated through the precomputed ridge projector, a 6×6 solve per frame. Plain
+alternation was rejected: it needed about 640 iterations because rigid motion and some identity
+components trade off with almost no residual change. Ridge weights squared coefficients against
+squared millimeter residuals (default 3.0, the smallest tested value keeping the reference clip
+within GNM's typical ±3 range); components without landmark influence (teeth, tongue, eyeballs)
+remain near zero and unobserved. With 204 equations and 636 unknowns, the residual mostly
+reflects the regularization. The rigid rotation becomes the neck rotation and the translation is
 corrected for the identity-dependent neck joint, so GNM's forward model reproduces the fitted
 landmarks exactly. Head and eye rotations stay zero, not estimated. Identity is per frame, as for
 SMIRK shape; segment aggregation, smoothing and gap interpolation are separate future policies.

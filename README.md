@@ -341,6 +341,102 @@ uv run --no-sync pytest tests/test_flame_e2e.py -q
 
 Ver alcance, evidencia y pendientes en la [nota de integración](docs/research/flame_integration.md).
 
+### Ajustar GNM Head v3.0 desde los parámetros FLAME (experimental)
+
+GNM es el modelo paramétrico de cabeza de Google (Apache-2.0). No trae un estimador desde imagen, y
+su paquete oficial exige Python 3.12 y TensorFlow. Por eso TalkingFaceKit evalúa sus ecuaciones en
+NumPy y **ajusta** GNM, frame por frame, a los 68 landmarks 3D de la reconstrucción FLAME/SMIRK que
+ya existe. El ajuste combina una alineación rígida del cuello con mínimos cuadrados regularizados
+sobre identidad y expresión. Es un *retargeting* de SMIRK/FLAME, no una estimación GNM
+independiente.
+
+Assets locales, fuera de Git y sin dependencias nuevas:
+
+```bash
+mkdir -p models/gnm
+curl -L -o models/gnm/gnm_head.npz https://huggingface.co/google/gnm-v3/resolve/c01e90d298d82301f9fd18f54806be751775cb7c/v3_0/gnm_head.npz
+curl -L -o models/gnm/head_sparse_68.txt https://raw.githubusercontent.com/google/GNM/981a191ac4ecfca5ccf18fb9ce2dc90671af4c98/gnm/shape/data/landmarks/head_sparse_68.txt
+curl -L -o models/smirk/landmark_embedding.npy https://raw.githubusercontent.com/georgeretsi/smirk/c7de404c4389f073906a6db1adabf62efcea3f35/assets/landmark_embedding.npy
+```
+
+Los SHA-256 esperados son `61d78bbf…ce3747eb` (`gnm_head.npz`, 53 328 601 bytes),
+`d8b6066a…a22219d0` (`head_sparse_68.txt`) y `8095348e…6d667954` (`landmark_embedding.npy`). Los
+dos archivos GNM son Apache-2.0. El embedding es el de DECA y tiene licencia MPI, solo para
+investigación no comercial: no se redistribuye.
+
+```python
+from talkingfacekit.flame import FlameResult
+from talkingfacekit.integrations.flame import FlameDecoder
+from talkingfacekit.integrations.gnm import GnmHead
+
+flame = FlameDecoder(
+    "models/flame2020/generic_model.pkl",
+    smirk_eyelids="models/smirk",
+    landmark_embedding="models/smirk/landmark_embedding.npy",
+)
+gnm = GnmHead("models/gnm/gnm_head.npz", landmarks="models/gnm/head_sparse_68.txt")
+result = FlameResult.load("reports/smirk/piers-20-25.npz")
+fitted = gnm.fit(result, flame.landmarks(flame.decode(result)))
+fitted.save("reports/gnm/piers-20-25-gnm.npz")
+mesh = gnm.decode(FlameResult.load("reports/gnm/piers-20-25-gnm.npz"))
+```
+
+El resultado es el mismo `FlameResult` con extras `gnm_*` agregados:
+
+- `gnm_identity (N, 253)`, `gnm_expression (N, 383)` y `gnm_rotations (N, 4, 3)` (cuello, cabeza
+  y ojos, en radianes).
+- `gnm_translation (N, 3)` en metros y `gnm_landmark_rmse (N, 1)`.
+- El provenance `gnm_*`: hashes, revisión y configuración del ajuste.
+
+Se guarda y carga con el mismo NPZ, y `gnm.decode` produce el `FaceMeshTrack` de 17 821 vértices
+para `render_face_mesh_html`. El ejemplo hace todo el recorrido: ajusta, guarda, recarga y genera
+el HTML, opcionalmente junto al video.
+
+```bash
+uv run --no-sync python examples/gnm_mesh.py reports/smirk/piers-20-25.npz \
+  --output reports/gnm/piers-20-25-gnm.npz --html reports/gnm/piers-20-25-gnm.html --with-video
+```
+
+Para incluir GNM al exportar un dataset, alcanza con componer el extractor existente (cada
+`flame.npz` queda con sus extras `gnm_*`):
+
+```python
+def extract_with_gnm(sequence):
+    result = encoder.extract(sequence)  # SmirkEncoder
+    return gnm.fit(result, flame.landmarks(flame.decode(result)))
+
+
+exports = export_segments(segments, "outputs/dataset", extract_flame=extract_with_gnm)
+```
+
+Limitaciones:
+
+- Hereda los errores de SMIRK y la expresividad de FLAME.
+- Las regiones sin landmarks siguen el prior de GNM.
+- Mirada, articulación `head`, lengua y dientes no se estiman: quedan neutrales.
+- La identidad se estima por frame, sin suavizado ni interpolación.
+- El RMSE mide acuerdo con FLAME, no exactitud. Con 636 coeficientes y 204 ecuaciones, refleja
+  sobre todo la regularización.
+- El HTML de 150 frames con video pesa 49 MB.
+
+`regularization=3.0` (el default) es el menor valor probado que mantiene todos los coeficientes de
+Piers 20–25 s dentro del rango típico de GNM (±3). Con él, el RMSE mediano frente a FLAME es
+2,74 mm. Valores menores siguen mejor la boca, a costa de coeficientes fuera de ese rango. La
+paridad del forward con `gnm_numpy` oficial da una diferencia máxima de 1,2e-7 m. Ver la
+[evidencia](docs/research/flame_integration.md#extensión-gnm-head-v30-28-de-noviembre-de-2026).
+
+La prueba real es opt-in:
+
+```bash
+TALKINGFACEKIT_GNM_MODEL=models/gnm/gnm_head.npz \
+TALKINGFACEKIT_GNM_LANDMARKS=models/gnm/head_sparse_68.txt \
+TALKINGFACEKIT_FLAME_LANDMARK_EMBEDDING=models/smirk/landmark_embedding.npy \
+TALKINGFACEKIT_FLAME_MODEL=models/flame2020/generic_model.pkl \
+TALKINGFACEKIT_FLAME_RESULT=reports/smirk/piers-20-25.npz \
+TALKINGFACEKIT_FLAME_SMIRK_EYELIDS=models/smirk \
+uv run --no-sync pytest tests/test_gnm_e2e.py -q
+```
+
 ## Preprocesar desde Python
 
 Instalar el extra de análisis con `uv sync --extra active-speaker-deeptalk`. El backend continúa

@@ -378,7 +378,7 @@ def test_fit_keeps_the_result_and_records_gnm_provenance(tmp_path: Path) -> None
     assert fitted.provenance["gnm_model_sha256"] == head.provenance["model_sha256"]
     assert fitted.provenance["gnm_landmarks_sha256"] == head.provenance["landmarks_sha256"]
     assert fitted.provenance["gnm_target_landmarks"] == target.topology
-    assert "regularization=1" in fitted.provenance["gnm_fit"]
+    assert "regularization=3" in fitted.provenance["gnm_fit"]
     assert fitted.provenance["backend"] == "synthetic"
 
 

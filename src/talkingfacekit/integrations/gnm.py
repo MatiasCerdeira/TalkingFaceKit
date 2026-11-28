@@ -25,7 +25,7 @@ from talkingfacekit.tracking.landmarks import FaceLandmarkTrack
 
 GNM_MODEL_VARIANT = "gnm-head-3.0"
 GNM_LANDMARK_COUNT = 68
-DEFAULT_REGULARIZATION = 1.0
+DEFAULT_REGULARIZATION = 3.0
 _FIT_ITERATIONS = 10
 _REFERENCE = "google/GNM@981a191ac4ecfca5ccf18fb9ce2dc90671af4c98"
 _EXTRA_CONVENTIONS = {
@@ -142,10 +142,12 @@ class GnmHead:
     ) -> FlameResult:
         """Fit GNM parameters to 68 target landmarks per estimated frame.
 
-        Each frame alternates a rigid neck alignment (Kabsch) with ridge least squares over all
-        identity and expression coefficients, including root pose correctives. Head and eye
-        rotations stay neutral. Frames are independent: identity is not shared across a segment
-        and nothing is smoothed or interpolated.
+        Each of ten iterations re-aligns the neck rigidly (Kabsch) and solves ridge least squares
+        over all identity and expression coefficients jointly with a linearized rigid correction,
+        including root pose correctives. Head and eye rotations stay neutral. Frames are
+        independent: identity is not shared across a segment and nothing is smoothed or
+        interpolated. With 204 equations and 636 coefficients, the residual mostly reflects the
+        regularization, not how well GNM can represent the target.
 
         Parameters
         ----------
@@ -157,7 +159,9 @@ class GnmHead:
             :meth:`talkingfacekit.integrations.flame.FlameDecoder.landmarks` output.
         regularization
             Positive ridge weight per squared coefficient against squared residuals in
-            millimeters. Larger values keep coefficients nearer the GNM mean.
+            millimeters. Larger values keep coefficients nearer the GNM mean. The default 3.0 is
+            the smallest tested value keeping every Piers 20-25 s coefficient within GNM's
+            typical range of +/-3; smaller values follow the mouth more closely.
 
         Returns
         -------
@@ -225,8 +229,9 @@ class GnmHead:
             "gnm_implementation": self.provenance["implementation"],
             "gnm_reference": _REFERENCE,
             "gnm_fit": (
-                f"68 iBUG landmarks; {_FIT_ITERATIONS} alternations of rigid neck alignment "
-                f"(Kabsch) and ridge identity/expression; regularization={regularization:g} per "
+                f"68 iBUG landmarks; {_FIT_ITERATIONS} iterations of rigid neck alignment "
+                "(Kabsch) and ridge identity/expression solved jointly with a linearized rigid "
+                f"correction; regularization={regularization:g} per "
                 "squared coefficient against squared millimeter residuals; head and eye "
                 "rotations neutral, not estimated; per-frame identity"
             ),
@@ -382,6 +387,8 @@ def _fit_landmarks(
     # Residuals are weighted in millimeters: |1000 r|^2 + lambda |c|^2 == 1e6 (|r|^2 + ...).
     gram = basis.T @ basis + regularization * 1e-6 * np.eye(basis.shape[1])
     solver = np.linalg.solve(gram, basis.T)
+    # Ridge-reduced residual projector, used to eliminate the linearized rigid correction.
+    projector = np.eye(basis.shape[0]) - basis @ solver
     coefficients = np.zeros((count, basis.shape[1]))
     corrective = np.zeros((count, basis.shape[0]))
     for _ in range(_FIT_ITERATIONS):
@@ -389,7 +396,19 @@ def _fit_landmarks(
         rotation, offset = _kabsch(bind.reshape(count, -1, 3), targets)
         corrective = (rotation - np.eye(3)).reshape(count, 9) @ operator.root_correctives
         local = np.einsum("nji,nlj->nli", rotation, targets - offset[:, None])
-        coefficients = (local.reshape(count, -1) - operator.template - corrective) @ solver.T
+        residual = local.reshape(count, -1) - operator.template - corrective
+        # Solve coefficients jointly with a small rigid correction (omega x X + delta): plain
+        # alternation crawls along the rigid/identity trade-off for hundreds of iterations.
+        current = operator.template + coefficients @ basis.T + corrective
+        rigid = _rigid_jacobian(current.reshape(count, -1, 3))
+        weighted = projector @ rigid
+        normal = rigid.transpose(0, 2, 1) @ weighted
+        moment = weighted.transpose(0, 2, 1) @ residual[..., None]
+        correction = np.linalg.solve(normal, moment)[..., 0]
+        coefficients = (residual - np.einsum("nfi,ni->nf", rigid, correction)) @ solver.T
+    bind = operator.template + coefficients @ basis.T + corrective
+    rotation, offset = _kabsch(bind.reshape(count, -1, 3), targets)
+    corrective = (rotation - np.eye(3)).reshape(count, 9) @ operator.root_correctives
     bind = (operator.template + coefficients @ basis.T + corrective).reshape(count, -1, 3)
     predicted = np.einsum("nij,nlj->nli", rotation, bind) + offset[:, None]
     rmse = np.sqrt(np.mean(np.sum((predicted - targets) ** 2, axis=-1), axis=-1))
@@ -399,6 +418,18 @@ def _fit_landmarks(
     )
     translation = offset + np.einsum("nij,nj->ni", rotation, joint) - joint
     return coefficients, rotation, translation, rmse
+
+
+def _rigid_jacobian(points: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Return the derivative of ``omega x p + delta`` by ``(omega, delta)``, ``(n, 3L, 6)``."""
+    count, landmarks = points.shape[:2]
+    jacobian = np.zeros((count, landmarks, 3, 6))
+    x, y, z = np.moveaxis(points, -1, 0)
+    jacobian[..., 0, 1], jacobian[..., 0, 2] = z, -y
+    jacobian[..., 1, 0], jacobian[..., 1, 2] = -z, x
+    jacobian[..., 2, 0], jacobian[..., 2, 1] = y, -x
+    jacobian[..., 3:] = np.eye(3)
+    return jacobian.reshape(count, landmarks * 3, 6)
 
 
 def _kabsch(

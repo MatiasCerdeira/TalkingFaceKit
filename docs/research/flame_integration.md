@@ -157,6 +157,83 @@ El diagnóstico de comparación está en el archivo local ignorado `reports/smir
 Esta evidencia verifica compatibilidad y equivalencia del forward en esa entrada; no establece
 calidad geométrica, estabilidad temporal o precisión para entrenamiento.
 
+### Extensión GNM Head v3.0 (28 de noviembre de 2026)
+
+GNM Head es el modelo paramétrico de cabeza de Google (Apache-2.0). Su paquete oficial
+`google-gnm` 3.0.0 exige Python ≥ 3.12 y declara TensorFlow como dependencia, y no incluye ningún
+estimador desde imagen. TalkingFaceKit reimplementa en NumPy sus ecuaciones: blend shapes,
+articulaciones que dependen de la identidad, correctivos de pose y LBS (`integrations/gnm.py`).
+Con eso **ajusta** GNM por frame a los 68 landmarks estáticos de la malla FLAME/SMIRK. Es un
+retargeting de SMIRK/FLAME, no una estimación GNM independiente.
+
+**Assets locales**, fuera de Git. Los tres hashes se verificaron al descargarlos:
+
+| Archivo | Origen fijado | Bytes | SHA-256 | Licencia |
+| --- | --- | --- | --- | --- |
+| `models/gnm/gnm_head.npz` | HF `google/gnm-v3@c01e90d2`, `v3_0/` | 53 328 601 | `61d78bbf…ce3747eb` (coincide con `checksums.sha256` oficial) | Apache-2.0 |
+| `models/gnm/head_sparse_68.txt` | `google/GNM@981a191a` | 2293 | `d8b6066a…a22219d0` (blob Git idéntico) | Apache-2.0 |
+| `models/smirk/landmark_embedding.npy` | `georgeretsi/smirk@c7de404c`, `assets/` | 31 292 | `8095348e…6d667954` | Byte a byte igual a `data/landmark_embedding.npy` de DECA: licencia MPI solo para investigación no comercial; no se redistribuye |
+
+**Verificación del modelo:**
+
+- Tiene 17 821 vértices, 35 324 triángulos, 253 componentes de identidad y 383 de expresión.
+- Las articulaciones son `neck`, `head`, `left_eye` y `right_eye`, con padres [-1, 0, 1, 1]. No
+  hay articulación de mandíbula.
+- Está en metros, con +Y arriba y +Z hacia adelante.
+- Los 68 landmarks siguen el orden iBUG.
+
+**Paridad con la implementación oficial.** Se usó un entorno descartable fuera del proyecto
+(Python 3.12.3, `google-gnm` 3.0.0 instalado con `--no-deps`, NumPy 2.5.5 y **sin TensorFlow**) y
+se comparó `gnm_numpy.GNM.vertices_and_landmarks` contra nuestro forward:
+
+- 16 juegos aleatorios (identidad y expresión en ±1, las 4 rotaciones en ±30°, traslación en
+  ±1 cm): diferencia máxima por coordenada de **1,19e-7 m** (RMS 1,2e-8 m).
+- Los 147 frames ajustados de Piers: **8,9e-8 m** (RMS 7,9e-9 m).
+- Landmarks: 8,5e-8 m como máximo.
+
+Todas las diferencias están al nivel del redondeo float32. Reporte local:
+`reports/gnm/gnm-numpy-parity.json`.
+
+**Corrida real** (`reports/smirk/piers-20-25.npz` de este workspace: 150 frames, 147 estimados,
+ausencias en 703–705):
+
+- Barrido de λ en {0,01; 0,1; 1; 3; 10; 100}, con el reporte local en
+  `reports/gnm/piers-20-25-regularization-sweep.json`.
+- **Criterio:** el menor λ que mantiene todos los coeficientes dentro del rango típico de GNM
+  (±3). El resultado es **λ = 3**:
+  - RMSE de landmarks frente a FLAME: mediana **2,74 mm**, p95 2,81 mm, máximo 2,84 mm.
+  - \|coeficiente\| máximo: identidad 2,995 y expresión 2,83.
+  - La apertura labial interna (puntos 62–66) correlaciona **0,970** con FLAME, con una
+    diferencia media de 0,62 mm sobre un rango de 0,3 a 11,7 mm.
+  - El cuello GNM difiere de la pose global FLAME en 0,81° de mediana y 1,34° como máximo.
+- Con λ = 1 el RMSE baja a 2,07 mm y la correlación sube a 0,995, pero los coeficientes llegan a
+  3,27. Con λ = 0,01 el RMSE es de 0,36 mm, con coeficientes de hasta 9,2.
+- Con 204 ecuaciones y 636 incógnitas, el RMSE baja con λ casi sin límite: refleja la
+  regularización y no la capacidad de GNM para representar el objetivo. λ se eligió sobre el
+  mismo clip y no está validado en casos separados.
+- **Convergencia.** La alternancia simple entre Kabsch y ridge necesitaba unas 640 iteraciones:
+  entre 10 y 40 iteraciones los coeficientes cambiaban hasta 0,87 y la rotación 1,3°, aunque el
+  RMSE casi no variaba. Resolver los coeficientes junto con una corrección rígida linealizada
+  converge en 10 iteraciones al mismo óptimo, con diferencias de 1e-7 frente a 200 iteraciones.
+- **Costos (CPU):** cargar GNM 1,2 s, decodificar FLAME y sus landmarks 0,7 s, ajustar 0,5 s y
+  decodificar GNM 0,6 s para 147 frames. El NPZ con extras pesa 0,5 MB y el HTML con video, 49 MB.
+- `examples/gnm_mesh.py` ajusta, guarda, **recarga** y genera
+  `reports/gnm/piers-20-25-gnm.html` desde el archivo recargado. El e2e opt-in exige un RMSE
+  mediano menor a 3,5 mm y coeficientes de módulo menor a 3,5.
+
+**Limitaciones:**
+
+- Hereda los errores de SMIRK y la expresividad de FLAME (50 expresiones).
+- Las regiones sin landmarks siguen el prior de GNM.
+- Mirada, articulación `head`, lengua, dientes y globo ocular no se estiman.
+- La identidad se estima por frame: su desvío temporal medio es de 0,057 por componente.
+- No hay suavizado ni interpolación.
+- El RMSE no mide exactitud.
+- Las definiciones iBUG de DECA y GNM pueden diferir sistemáticamente.
+
+**Pendiente:** validar λ en clips no usados para elegirlo, revisar visualmente el HTML y decidir
+si la identidad se comparte por segmento.
+
 ## Tres operaciones distintas
 
 1. **Estimación:** un extractor recibe imágenes y predice parámetros.
