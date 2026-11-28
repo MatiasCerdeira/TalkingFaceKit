@@ -23,6 +23,17 @@ model and SMIRK eyelid deformation files are explicit local assets, not distribu
 own terms apply independently from this library's source code:
 https://flame.is.tue.mpg.de/modellicense.html.
 
+## GNM Head v3.0 geometry
+
+`src/talkingfacekit/integrations/gnm.py` reimplements in NumPy the GNM Head blend-shape, pose
+corrective and linear blend skinning equations of Google's GNM reference implementation,
+https://github.com/google/GNM/tree/981a191ac4ecfca5ccf18fb9ce2dc90671af4c98, licensed under the
+Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0). No GNM source file is
+copied or imported. The model weights (`gnm_head.npz`, Hugging Face `google/gnm-v3`) and the
+`head_sparse_68.txt` landmark definition are explicit local assets, not distributed here. GNM
+reference: Ploumpis et al., "GNM Head: A Generative aNthropometric Model of the human head",
+2026, https://arxiv.org/abs/2607.23687.
+
 ## SyncNet-v2
 
 `src/talkingfacekit/integrations/_syncnet_model.py` adapts the network architecture in

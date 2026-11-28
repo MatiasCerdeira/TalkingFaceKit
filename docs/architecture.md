@@ -218,6 +218,26 @@ all animation frames, uses median display timing and does not overlay video. Loc
 comparison uses the pinned external SMIRK decoder and all available saved frames, independently
 from analytic synthetic tests for shape, expression, pose, joints, eyelids and absent-frame handling.
 
+### Rudimentary GNM Head v3.0 geometry
+
+`integrations.gnm.GnmHead` loads an explicit local GNM Head v3.0 `gnm_head.npz` and its
+`head_sparse_68.txt` landmark definition once. The official `google-gnm` package requires Python
+3.12+ and TensorFlow, so its equations are reimplemented in NumPy instead of importing it: linear
+identity (253) and expression (383) blend shapes over 17,821 vertices, identity-dependent joint
+positions, pose correctives from all four joints including the root, root-first forward
+kinematics and linear blend skinning. Rodrigues rotations reuse the FLAME decoder's helper. The
+archive is read with `allow_pickle=False`; only geometry fields are validated and kept as float32
+(about 145 MB). The joints are neck (root), head and both eyes: GNM has no jaw joint, so mouth
+opening is part of the linear expression basis. Native units are meters with +Y up, +Z forward
+and +X toward the subject's left, the same axes as FLAME2020.
+
+`decode` evaluates parameters stored as `FlameResult` extras (`gnm_identity`, `gnm_expression`,
+`gnm_rotations` axis-angle radians, `gnm_translation` meters) into the existing `FaceMeshTrack`,
+in bounded batches, with absent rows NaN and the source timeline and mask copied. It refuses
+parameters whose recorded `gnm_model_sha256` differs from the loaded asset. Triangles include
+skin, eyes, teeth and tongue. No camera projection, smoothing or interpolation is applied, no GNM
+file is bundled, and no runtime dependency is added.
+
 ### Source-video and mesh comparison
 
 `render_face_mesh_html(..., source_video=...)` adds an offline side-by-side comparison without
