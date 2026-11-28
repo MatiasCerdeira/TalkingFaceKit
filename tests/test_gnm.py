@@ -9,6 +9,7 @@ from numpy.typing import NDArray
 from talkingfacekit.flame import FlameResult
 from talkingfacekit.integrations.gnm import GnmHead
 from talkingfacekit.metadata import VideoMetadata
+from talkingfacekit.tracking.landmarks import FaceLandmarkTrack
 from talkingfacekit.video import VideoSource
 
 QUARTER_TURN_Z = np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1]], dtype=np.float64)
@@ -291,3 +292,133 @@ def test_landmark_asset_is_validated(tmp_path: Path, problem: str) -> None:
         np.savetxt(landmarks, rows, fmt="%.3f")
     with pytest.raises(ValueError):
         GnmHead(model, landmarks=landmarks)
+
+
+def gnm_landmarks(head: GnmHead, result: FlameResult) -> FaceLandmarkTrack:
+    mesh = head.decode(result)
+    # The synthetic landmark rows select vertices 0..67 with unit weight.
+    return FaceLandmarkTrack(
+        tracker_name="synthetic",
+        tracker_version=None,
+        topology="ibug-68-synthetic",
+        coordinate_system="synthetic meters",
+        frame_indices=mesh.frame_indices,
+        timestamps_seconds=mesh.timestamps_seconds,
+        landmarks=np.ascontiguousarray(mesh.vertices[:, :68]),
+        detected=mesh.detected,
+    )
+
+
+def posed_truth(head: GnmHead) -> FlameResult:
+    axis = np.array([0.3, -0.8, 0.5])
+    rotations = np.zeros((4, 3))
+    rotations[0] = axis / np.linalg.norm(axis) * np.deg2rad(20)
+    return with_parameters(
+        head,
+        identity=[1.2, -0.7],
+        expression=[0.4, 1.5],
+        rotations=rotations,
+        translation=[0.01, -0.02, 0.03],
+    )
+
+
+def test_fit_recovers_synthetic_pose_coefficients_and_root_correctives(tmp_path: Path) -> None:
+    arrays = model_arrays()
+    arrays["pose_correctives_regressor"][:9] = np.random.default_rng(3).normal(
+        scale=0.002, size=(9, 210)
+    )
+    head = load_head(tmp_path, arrays)
+    truth = posed_truth(head)
+    fitted = head.fit(
+        flame_result(truth.estimated), gnm_landmarks(head, truth), regularization=1e-9
+    )
+    rows = truth.estimated
+    for name, tolerance in (
+        ("gnm_rotations", 1e-5),
+        ("gnm_translation", 1e-6),
+        ("gnm_identity", 1e-4),
+        ("gnm_expression", 1e-4),
+    ):
+        np.testing.assert_allclose(
+            fitted.extras[name][rows], truth.extras[name][rows], atol=tolerance
+        )
+    assert np.all(fitted.extras["gnm_landmark_rmse"][rows] < 1e-6)
+    for values in fitted.extras.values():
+        assert values.dtype == np.float32 and np.all(np.isnan(values[~rows]))
+    np.testing.assert_allclose(
+        head.decode(fitted).vertices, head.decode(truth).vertices, atol=1e-5, equal_nan=True
+    )
+
+
+def test_fit_keeps_the_result_and_records_gnm_provenance(tmp_path: Path) -> None:
+    head = load_head(tmp_path)
+    truth = posed_truth(head)
+    eyelids = np.full((3, 2), np.nan, dtype=np.float32)
+    eyelids[truth.estimated] = 0.5
+    base = replace(
+        flame_result(truth.estimated),
+        extras={"smirk_eyelids": eyelids},
+        extra_conventions={"smirk_eyelids": "synthetic eyelids"},
+    )
+    target = gnm_landmarks(head, truth)
+    fitted = head.fit(base, target)
+    assert fitted.extras["smirk_eyelids"] is eyelids
+    assert fitted.shape is base.shape and fitted.frame_indices is base.frame_indices
+    assert set(fitted.extras) == {
+        "smirk_eyelids",
+        "gnm_identity",
+        "gnm_expression",
+        "gnm_rotations",
+        "gnm_translation",
+        "gnm_landmark_rmse",
+    }
+    assert fitted.extras["gnm_rotations"].shape == (3, 4, 3)
+    np.testing.assert_array_equal(fitted.extras["gnm_rotations"][truth.estimated, 1:], 0)
+    assert fitted.extras["gnm_landmark_rmse"].shape == (3, 1)
+    assert fitted.provenance["gnm_model_sha256"] == head.provenance["model_sha256"]
+    assert fitted.provenance["gnm_landmarks_sha256"] == head.provenance["landmarks_sha256"]
+    assert fitted.provenance["gnm_target_landmarks"] == target.topology
+    assert "regularization=1" in fitted.provenance["gnm_fit"]
+    assert fitted.provenance["backend"] == "synthetic"
+
+
+@pytest.mark.parametrize(
+    "problem", ["count", "timeline", "mask", "already_fitted", "zero", "nan", "bool"]
+)
+def test_fit_rejects_incompatible_inputs(tmp_path: Path, problem: str) -> None:
+    head = load_head(tmp_path)
+    truth = posed_truth(head)
+    base, target = flame_result(truth.estimated), gnm_landmarks(head, truth)
+    kwargs: dict[str, Any] = {}
+    if problem == "count":
+        target = replace(target, landmarks=np.ascontiguousarray(target.landmarks[:, :67]))
+    elif problem == "timeline":
+        target = replace(target, timestamps_seconds=target.timestamps_seconds + 0.001)
+    elif problem == "mask":
+        base = flame_result(np.ones(3, dtype=np.bool_))
+    elif problem == "already_fitted":
+        base = truth
+    else:
+        kwargs["regularization"] = {"zero": 0.0, "nan": float("nan"), "bool": True}[problem]
+    with pytest.raises(ValueError):
+        head.fit(base, target, **kwargs)
+
+
+def test_fitted_parameters_survive_saving_and_loading(tmp_path: Path) -> None:
+    head = load_head(tmp_path)
+    truth = posed_truth(head)
+    fitted = head.fit(flame_result(truth.estimated), gnm_landmarks(head, truth))
+    loaded = FlameResult.load(fitted.save(tmp_path / "fitted.npz"))
+    for name, values in fitted.extras.items():
+        np.testing.assert_array_equal(loaded.extras[name], values)
+    assert dict(loaded.provenance) == dict(fitted.provenance)
+    assert dict(loaded.extra_conventions) == dict(fitted.extra_conventions)
+    np.testing.assert_array_equal(head.decode(loaded).vertices, head.decode(fitted).vertices)
+
+
+def test_fit_keeps_entirely_absent_intervals_absent(tmp_path: Path) -> None:
+    head = load_head(tmp_path)
+    truth = with_parameters(head, mask=np.zeros(3, dtype=np.bool_))
+    fitted = head.fit(flame_result(truth.estimated), gnm_landmarks(head, truth))
+    assert all(np.all(np.isnan(values)) for values in fitted.extras.values())
+    assert np.all(np.isnan(head.decode(fitted).vertices))

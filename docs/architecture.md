@@ -247,6 +247,26 @@ parameters whose recorded `gnm_model_sha256` differs from the loaded asset. Tria
 skin, eyes, teeth and tongue. No camera projection, smoothing or interpolation is applied, no GNM
 file is bundled, and no runtime dependency is added.
 
+GNM has no image estimator, so `fit(result, landmarks)` retargets an existing reconstruction: it
+consumes a 68-point iBUG `FaceLandmarkTrack` in meters with GNM's axes, on the result's exact
+timeline and mask, such as `FlameDecoder.landmarks`. GNM itself does not import FLAME. Each
+estimated frame alternates, a fixed ten times, a Kabsch rigid alignment of GNM's bind-pose
+landmarks with ridge least squares over all 636 identity and expression coefficients, including
+root pose correctives at the landmarks. Ridge weights squared coefficients against squared
+millimeter residuals; components without landmark influence (teeth, tongue, eyeballs) remain near
+zero and unobserved. The rigid rotation becomes the neck rotation and the translation is
+corrected for the identity-dependent neck joint, so GNM's forward model reproduces the fitted
+landmarks exactly. Head and eye rotations stay zero, not estimated. Identity is per frame, as for
+SMIRK shape; segment aggregation, smoothing and gap interpolation are separate future policies.
+
+Results are stored as `gnm_*` extras of a copy of the input `FlameResult`: identity, expression,
+rotations, translation and the per-frame landmark RMSE in meters (agreement with the target, not
+accuracy), NaN on absent rows, with their conventions and `gnm_*` provenance (asset hashes,
+reference revision, fit settings and target landmark topology). Core FLAME fields and existing
+extras are unchanged; the existing NPZ schema saves and reloads them without new persistence
+code. Extras normally hold backend output; these are a documented derived fit and never alter
+the FLAME estimate. Fitting refuses a result that already contains GNM parameters.
+
 ### Source-video and mesh comparison
 
 `render_face_mesh_html(..., source_video=...)` adds an offline side-by-side comparison without
@@ -891,6 +911,7 @@ validation and complete serialization. No runtime dependencies are added for thi
 | Backend-independent animated mesh contract | Makes triangle geometry reusable by renderers, exporters, and future model-fitting backends.           |
 | MediaPipe 468-vertex surface conversion    | Reuses the official 852-triangle topology while keeping relative-depth limitations explicit.           |
 | Plotly as optional HTML renderer           | Provides a portable interactive demonstration without coupling core mesh data to a graphics framework. |
+| GNM as landmark fit stored in FLAME extras | Adds a second head model without TensorFlow, Python 3.12 or new persistence; derived parameters stay explicit. |
 | Shared typed analysis and sequential collection | Python facades and CLI reuse one operation; per-source outcomes and atomic progress outputs preserve completed work. |
 | DeepTalk-ASD as experimental ASD backend   | Reuses a working face/VAD/LR-ASD pipeline while keeping its limitations outside the core.               |
 | Offline source-time DeepTalk scheduling    | Keeps A/V deterministic without presenting media timestamps as realtime wall-clock values.             |

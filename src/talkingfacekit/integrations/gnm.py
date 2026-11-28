@@ -1,13 +1,16 @@
-"""Rudimentary GNM Head v3.0 geometry in NumPy, without the official package or its frameworks.
+"""Rudimentary GNM Head v3.0 geometry and landmark fitting in NumPy, without the official package.
 
 The equations follow Google's Apache-2.0 GNM Head reference implementation (``google/GNM``
 revision ``981a191ac4ecfca5ccf18fb9ce2dc90671af4c98``): linear identity and expression blend
 shapes, identity-dependent joints, pose correctives and linear blend skinning. No upstream code,
 weights or landmark files are bundled or imported; TensorFlow, JAX and PyTorch are not needed.
+GNM has no image estimator: parameters are fitted to existing 3D landmarks, such as the static
+68 iBUG points of a FLAME/SMIRK reconstruction.
 """
 
+import math
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import file_digest
 from pathlib import Path
 from types import MappingProxyType
@@ -18,10 +21,34 @@ from numpy.typing import NDArray
 from talkingfacekit.flame import FlameResult
 from talkingfacekit.integrations._flame_model import _rotation_matrices
 from talkingfacekit.mesh import FaceMeshTrack
+from talkingfacekit.tracking.landmarks import FaceLandmarkTrack
 
 GNM_MODEL_VARIANT = "gnm-head-3.0"
 GNM_LANDMARK_COUNT = 68
+DEFAULT_REGULARIZATION = 1.0
+_FIT_ITERATIONS = 10
 _REFERENCE = "google/GNM@981a191ac4ecfca5ccf18fb9ce2dc90671af4c98"
+_EXTRA_CONVENTIONS = {
+    "gnm_identity": (
+        "GNM Head v3.0 identity coefficients (170 head, 3 eye, 80 teeth), ridge-fitted per frame "
+        "to 68 target landmarks; components without landmark influence stay near 0, unobserved"
+    ),
+    "gnm_expression": (
+        "GNM Head v3.0 expression coefficients (eye regions, lower face, tongue, pupils), "
+        "ridge-fitted per frame; tongue and pupil components are unobserved"
+    ),
+    "gnm_rotations": (
+        "GNM axis-angle joint rotations in radians for neck, head, left_eye, right_eye; neck is "
+        "the rigid alignment to the target landmark frame; other rows are 0, not estimated"
+    ),
+    "gnm_translation": (
+        "GNM root translation in meters placing the head in the target landmark coordinate frame"
+    ),
+    "gnm_landmark_rmse": (
+        "Root-mean-square 3D distance in meters between fitted GNM and target landmarks over 68 "
+        "points; agreement with the target reconstruction, not accuracy"
+    ),
+}
 _MODEL_FIELDS = (
     "version",
     "variant",
@@ -50,6 +77,17 @@ class _GnmModel:
     weights: NDArray[np.float32]
     correctives: NDArray[np.float32]
     triangles: NDArray[np.int32]
+
+
+@dataclass(frozen=True, slots=True)
+class _LandmarkOperator:
+    """Float64 bind-pose landmark model: ``template + basis @ coefficients + correctives``."""
+
+    template: NDArray[np.float64]
+    basis: NDArray[np.float64]
+    root_correctives: NDArray[np.float64]
+    root_joint: NDArray[np.float64]
+    root_joint_basis: NDArray[np.float64]
 
 
 class GnmHead:
@@ -82,8 +120,8 @@ class GnmHead:
         model_path = Path(model).expanduser()
         landmarks_path = Path(landmarks).expanduser()
         self._model = _load_model(model_path)
-        self._landmark_vertices, self._landmark_weights = _load_landmarks(
-            landmarks_path, self._model.template.shape[0]
+        self._landmarks = _landmark_operator(
+            self._model, *_load_landmarks(landmarks_path, self._model.template.shape[0])
         )
         self.provenance: Mapping[str, str] = MappingProxyType(
             {
@@ -93,6 +131,113 @@ class GnmHead:
                 "implementation": "talkingfacekit-gnm-numpy-v1",
                 "reference": _REFERENCE,
             }
+        )
+
+    def fit(
+        self,
+        result: FlameResult,
+        landmarks: FaceLandmarkTrack,
+        *,
+        regularization: float = DEFAULT_REGULARIZATION,
+    ) -> FlameResult:
+        """Fit GNM parameters to 68 target landmarks per estimated frame.
+
+        Each frame alternates a rigid neck alignment (Kabsch) with ridge least squares over all
+        identity and expression coefficients, including root pose correctives. Head and eye
+        rotations stay neutral. Frames are independent: identity is not shared across a segment
+        and nothing is smoothed or interpolated.
+
+        Parameters
+        ----------
+        result
+            Complete interval without GNM extras. Its core fields and existing extras are kept.
+        landmarks
+            68 iBUG-ordered 3D points per frame in meters with GNM's axes (+Y up, +Z forward), on
+            the result's exact timeline and estimation mask, such as
+            :meth:`talkingfacekit.integrations.flame.FlameDecoder.landmarks` output.
+        regularization
+            Positive ridge weight per squared coefficient against squared residuals in
+            millimeters. Larger values keep coefficients nearer the GNM mean.
+
+        Returns
+        -------
+        FlameResult
+            New validated result adding float32 extras ``gnm_identity`` ``(N, 253)``,
+            ``gnm_expression`` ``(N, 383)``, ``gnm_rotations`` ``(N, 4, 3)``,
+            ``gnm_translation`` ``(N, 3)`` and ``gnm_landmark_rmse`` ``(N, 1)`` meters, NaN on
+            absent rows, plus ``gnm_*`` provenance. It saves and loads with the existing schema.
+
+        Raises
+        ------
+        ValueError
+            If the timeline, mask, landmark count or regularization is incompatible, or if the
+            result already contains GNM parameters.
+        """
+        if not isinstance(result, FlameResult):
+            raise TypeError("result must be a FlameResult")
+        if not isinstance(landmarks, FaceLandmarkTrack):
+            raise TypeError("landmarks must be a FaceLandmarkTrack")
+        if (
+            isinstance(regularization, bool)
+            or not isinstance(regularization, (int, float))
+            or not math.isfinite(regularization)
+            or regularization <= 0
+        ):
+            raise ValueError("regularization must be a finite positive number")
+        if any(name.startswith("gnm_") for name in (*result.extras, *result.provenance)):
+            raise ValueError("result already contains GNM parameters")
+        if landmarks.landmark_count != GNM_LANDMARK_COUNT:
+            raise ValueError(f"GNM fitting requires 68 landmarks, got {landmarks.landmark_count}")
+        if not (
+            np.array_equal(landmarks.frame_indices, result.frame_indices)
+            and np.array_equal(landmarks.timestamps_seconds, result.timestamps_seconds)
+            and np.array_equal(landmarks.detected, result.estimated)
+        ):
+            raise ValueError("landmarks must share the result's source timeline and mask")
+        rows = np.flatnonzero(result.estimated)
+        count, identity_count = result.frame_count, self._model.identity_basis.shape[0]
+        joint_count = self._model.parents.size
+        extras = {
+            "gnm_identity": np.full((count, identity_count), np.nan, dtype=np.float32),
+            "gnm_expression": np.full(
+                (count, self._model.expression_basis.shape[0]), np.nan, dtype=np.float32
+            ),
+            "gnm_rotations": np.full((count, joint_count, 3), np.nan, dtype=np.float32),
+            "gnm_translation": np.full((count, 3), np.nan, dtype=np.float32),
+            "gnm_landmark_rmse": np.full((count, 1), np.nan, dtype=np.float32),
+        }
+        if rows.size:
+            coefficients, rotation, translation, rmse = _fit_landmarks(
+                self._landmarks,
+                np.asarray(landmarks.landmarks[rows], dtype=np.float64),
+                float(regularization),
+            )
+            extras["gnm_identity"][rows] = coefficients[:, :identity_count]
+            extras["gnm_expression"][rows] = coefficients[:, identity_count:]
+            extras["gnm_rotations"][rows] = 0
+            extras["gnm_rotations"][rows, 0] = _axis_angle(rotation)
+            extras["gnm_translation"][rows] = translation
+            extras["gnm_landmark_rmse"][rows, 0] = rmse
+        provenance = {
+            "gnm_model_variant": GNM_MODEL_VARIANT,
+            "gnm_model_sha256": self.provenance["model_sha256"],
+            "gnm_landmarks_sha256": self.provenance["landmarks_sha256"],
+            "gnm_implementation": self.provenance["implementation"],
+            "gnm_reference": _REFERENCE,
+            "gnm_fit": (
+                f"68 iBUG landmarks; {_FIT_ITERATIONS} alternations of rigid neck alignment "
+                f"(Kabsch) and ridge identity/expression; regularization={regularization:g} per "
+                "squared coefficient against squared millimeter residuals; head and eye "
+                "rotations neutral, not estimated; per-frame identity"
+            ),
+            "gnm_target_landmarks": landmarks.topology,
+            "gnm_target_coordinate_system": landmarks.coordinate_system,
+        }
+        return replace(
+            result,
+            extras={**result.extras, **extras},
+            extra_conventions={**result.extra_conventions, **_EXTRA_CONVENTIONS},
+            provenance={**result.provenance, **provenance},
         )
 
     def decode(self, result: FlameResult, *, batch_size: int = 16) -> FaceMeshTrack:
@@ -205,6 +350,88 @@ def _evaluate(
     blended_offset = np.einsum("jv,bji->bvi", model.weights, offset, optimize=True)
     posed = np.einsum("bvik,bvk->bvi", blended_rotation, vertices) + blended_offset
     return np.asarray(posed, dtype=np.float32)
+
+
+def _landmark_operator(
+    model: _GnmModel, vertices: NDArray[np.int64], weights: NDArray[np.float32]
+) -> _LandmarkOperator:
+    """Restrict the bind-pose model and root correctives to barycentric landmark points."""
+    count = model.template.shape[0]
+
+    def gather(values: NDArray[np.float32]) -> NDArray[np.float64]:
+        rows = values.reshape(values.shape[0], count, 3)[:, vertices].astype(np.float64)
+        gathered = np.einsum("rlkc,lk->rlc", rows, weights).reshape(values.shape[0], -1)
+        return np.asarray(gathered, dtype=np.float64)
+
+    basis = np.concatenate((gather(model.identity_basis), gather(model.expression_basis))).T
+    joints = model.joint_identity_basis.reshape(model.joint_identity_basis.shape[0], -1, 3)
+    return _LandmarkOperator(
+        template=gather(model.template.reshape(1, -1))[0],
+        basis=np.asarray(basis, dtype=np.float64),
+        root_correctives=gather(model.correctives[:9]),
+        root_joint=model.joint_template[0].astype(np.float64),
+        root_joint_basis=joints[:, 0].astype(np.float64),
+    )
+
+
+def _fit_landmarks(
+    operator: _LandmarkOperator, targets: NDArray[np.float64], regularization: float
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
+    """Return coefficients, neck rotations, root translations and RMSE for ``(n, 68, 3)``."""
+    count, basis = targets.shape[0], operator.basis
+    # Residuals are weighted in millimeters: |1000 r|^2 + lambda |c|^2 == 1e6 (|r|^2 + ...).
+    gram = basis.T @ basis + regularization * 1e-6 * np.eye(basis.shape[1])
+    solver = np.linalg.solve(gram, basis.T)
+    coefficients = np.zeros((count, basis.shape[1]))
+    corrective = np.zeros((count, basis.shape[0]))
+    for _ in range(_FIT_ITERATIONS):
+        bind = operator.template + coefficients @ basis.T + corrective
+        rotation, offset = _kabsch(bind.reshape(count, -1, 3), targets)
+        corrective = (rotation - np.eye(3)).reshape(count, 9) @ operator.root_correctives
+        local = np.einsum("nji,nlj->nli", rotation, targets - offset[:, None])
+        coefficients = (local.reshape(count, -1) - operator.template - corrective) @ solver.T
+    bind = (operator.template + coefficients @ basis.T + corrective).reshape(count, -1, 3)
+    predicted = np.einsum("nij,nlj->nli", rotation, bind) + offset[:, None]
+    rmse = np.sqrt(np.mean(np.sum((predicted - targets) ** 2, axis=-1), axis=-1))
+    # GNM poses the neck about its identity-dependent joint: R (x - j) + j + tau = R x + offset.
+    joint = operator.root_joint + coefficients[:, : operator.root_joint_basis.shape[0]] @ (
+        operator.root_joint_basis
+    )
+    translation = offset + np.einsum("nij,nj->ni", rotation, joint) - joint
+    return coefficients, rotation, translation, rmse
+
+
+def _kabsch(
+    source: NDArray[np.float64], target: NDArray[np.float64]
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Return proper rotations ``R`` and offsets ``t`` minimizing ``|R source + t - target|``."""
+    source_center, target_center = source.mean(axis=1), target.mean(axis=1)
+    covariance = np.einsum(
+        "nli,nlj->nij", source - source_center[:, None], target - target_center[:, None]
+    )
+    u, _, vt = np.linalg.svd(covariance)
+    correction = np.ones((source.shape[0], 3))
+    correction[:, 2] = np.sign(np.linalg.det(u) * np.linalg.det(vt))
+    rotation = np.einsum("nji,nj,nkj->nik", vt, correction, u)
+    return rotation, target_center - np.einsum("nij,nj->ni", rotation, source_center)
+
+
+def _axis_angle(rotation: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Convert rotation matrices to axis-angle vectors, refusing near half-turn alignments."""
+    angle = np.arccos(np.clip((np.trace(rotation, axis1=1, axis2=2) - 1) / 2, -1, 1))
+    if np.any(angle > 3.0):
+        raise ValueError("rigid GNM landmark alignment rotated the head by nearly 180 degrees")
+    axis = np.stack(
+        (
+            rotation[:, 2, 1] - rotation[:, 1, 2],
+            rotation[:, 0, 2] - rotation[:, 2, 0],
+            rotation[:, 1, 0] - rotation[:, 0, 1],
+        ),
+        axis=-1,
+    )
+    sine = np.sin(angle)
+    scale = np.where(sine > 1e-8, angle / (2 * np.maximum(sine, 1e-8)), 0.5)
+    return np.asarray(axis * scale[:, None], dtype=np.float64)
 
 
 def _load_model(path: Path) -> _GnmModel:
