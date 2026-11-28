@@ -218,6 +218,15 @@ all animation frames, uses median display timing and does not overlay video. Loc
 comparison uses the pinned external SMIRK decoder and all available saved frames, independently
 from analytic synthetic tests for shape, expression, pose, joints, eyelids and absent-frame handling.
 
+An optional explicit `landmark_embedding` (SMIRK's DECA-derived `landmark_embedding.npy`) enables
+`FlameDecoder.landmarks(mesh)`, which interpolates the static 68 iBUG points barycentrically on
+the posed triangles of a mesh decoded with the same model, eyelid offsets included. It returns the
+existing `FaceLandmarkTrack` in native FLAME coordinates, NaN on absent rows, with the embedding
+and model hashes in its topology. The file is a pickled dictionary that also stores PyTorch
+tensors for DECA's view-dependent contour; the restricted reader maps those two torch globals to
+inert placeholders, keeps only the NumPy `full_lmk_*` arrays and never imports PyTorch. It remains
+a trusted-asset reader, not a sandbox, and the embedding is never bundled.
+
 ### Rudimentary GNM Head v3.0 geometry
 
 `integrations.gnm.GnmHead` loads an explicit local GNM Head v3.0 `gnm_head.npz` and its

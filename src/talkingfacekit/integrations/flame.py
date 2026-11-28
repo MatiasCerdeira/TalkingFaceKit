@@ -13,9 +13,13 @@ import numpy as np
 from numpy.typing import NDArray
 
 from talkingfacekit.flame import FlameResult
-from talkingfacekit.integrations._flame_assets import load_flame_model
+from talkingfacekit.integrations._flame_assets import (
+    load_flame_landmark_embedding,
+    load_flame_model,
+)
 from talkingfacekit.integrations._flame_model import evaluate_flame
 from talkingfacekit.mesh import FaceMeshTrack
+from talkingfacekit.tracking.landmarks import FaceLandmarkTrack
 
 
 class FlameDecoder:
@@ -30,6 +34,9 @@ class FlameDecoder:
     smirk_eyelids
         Optional directory containing upstream ``l_eyelid.npy`` and ``r_eyelid.npy``.
         Both are required to decode SMIRK results faithfully. They are never silently omitted.
+    landmark_embedding
+        Optional SMIRK ``landmark_embedding.npy`` (DECA-derived) defining the static 68 iBUG
+        landmarks on FLAME2020 triangles. Required only by :meth:`landmarks`.
 
     Attributes
     ----------
@@ -46,7 +53,13 @@ class FlameDecoder:
     crop camera/projection is a separate operation. This is CPU inference without gradients.
     """
 
-    def __init__(self, model: str | Path, *, smirk_eyelids: str | Path | None = None) -> None:
+    def __init__(
+        self,
+        model: str | Path,
+        *,
+        smirk_eyelids: str | Path | None = None,
+        landmark_embedding: str | Path | None = None,
+    ) -> None:
         model_path = Path(model).expanduser()
         self._model = load_flame_model(model_path)
         provenance = {
@@ -75,6 +88,15 @@ class FlameDecoder:
                 values.append(np.array(array, dtype=np.float32, copy=True))
                 provenance[f"{name}_sha256"] = _sha256(path)
             self._eyelids = np.stack(values)
+        self._landmark_faces: NDArray[np.int64] | None = None
+        self._landmark_weights: NDArray[np.float32] | None = None
+        if landmark_embedding is not None:
+            embedding_path = Path(landmark_embedding).expanduser()
+            faces, weights = load_flame_landmark_embedding(embedding_path)
+            if np.any(faces >= self._model.triangles.shape[0]):
+                raise ValueError("FLAME landmark embedding references faces outside the model")
+            self._landmark_faces, self._landmark_weights = faces, weights
+            provenance["landmark_embedding_sha256"] = _sha256(embedding_path)
         self.provenance: Mapping[str, str] = MappingProxyType(provenance)
 
     def decode(self, result: FlameResult, *, batch_size: int = 32) -> FaceMeshTrack:
@@ -157,6 +179,49 @@ class FlameDecoder:
             vertices=vertices,
             triangles=self._model.triangles.copy(),
             detected=result.estimated.copy(),
+        )
+
+    def landmarks(self, mesh: FaceMeshTrack) -> FaceLandmarkTrack:
+        """Interpolate the static 68 iBUG landmarks on meshes decoded by this decoder.
+
+        Parameters
+        ----------
+        mesh
+            Output of :meth:`decode` for this decoder's model asset.
+
+        Returns
+        -------
+        FaceLandmarkTrack
+            Float32 ``(N, 68, 3)`` points in the mesh's native FLAME coordinates and units,
+            barycentrically interpolated on the posed triangles, including SMIRK eyelid offsets
+            when decoded. The jaw contour is the static embedding, not DECA's view-dependent
+            dynamic contour. Absent rows remain NaN; the timeline and mask are copied.
+
+        Raises
+        ------
+        ValueError
+            If no landmark embedding was configured or the mesh comes from another model.
+        """
+        if self._landmark_faces is None or self._landmark_weights is None:
+            raise ValueError("FLAME landmarks require an explicit landmark_embedding asset")
+        if not isinstance(mesh, FaceMeshTrack):
+            raise TypeError("mesh must be a FaceMeshTrack")
+        if mesh.topology != f"flame-2020-generic-sha256-{self.provenance['model_sha256']}":
+            raise ValueError("mesh was not decoded with this FLAME model asset")
+        corners = mesh.vertices[:, self._model.triangles[self._landmark_faces]]
+        points = np.einsum("nlkc,lk->nlc", corners, self._landmark_weights)
+        return FaceLandmarkTrack(
+            tracker_name="talkingfacekit-flame-landmarks",
+            tracker_version=self.provenance["implementation"],
+            topology=(
+                f"ibug-68-static-sha256-{self.provenance['landmark_embedding_sha256']}"
+                f"-on-{mesh.topology}"
+            ),
+            coordinate_system=mesh.coordinate_system,
+            frame_indices=mesh.frame_indices.copy(),
+            timestamps_seconds=mesh.timestamps_seconds.copy(),
+            landmarks=np.asarray(points, dtype=np.float32),
+            detected=mesh.detected.copy(),
         )
 
 

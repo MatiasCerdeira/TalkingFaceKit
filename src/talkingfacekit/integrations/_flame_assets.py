@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import codecs
 import pickle
+from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -52,6 +53,62 @@ class _ModelUnpickler(pickle.Unpickler):
             return constructors[(module, name)]
         except KeyError:
             raise ValueError(f"Unsupported FLAME model pickle global: {module}.{name}") from None
+
+
+class _SkippedTensor:
+    """Placeholder for a serialized PyTorch tensor that is never materialized."""
+
+
+def _skip_tensor(*_: object) -> _SkippedTensor:
+    return _SkippedTensor()
+
+
+class _EmbeddingUnpickler(_ModelUnpickler):
+    def find_class(self, module: str, name: str) -> object:
+        # SMIRK's embedding also pickles dynamic-contour PyTorch tensors, which are not needed.
+        if (module, name) in {
+            ("torch._utils", "_rebuild_tensor_v2"),
+            ("torch.storage", "_load_from_bytes"),
+        }:
+            return _skip_tensor
+        if (module, name) == ("collections", "OrderedDict"):
+            return OrderedDict
+        return super().find_class(module, name)
+
+
+def load_flame_landmark_embedding(path: Path) -> tuple[NDArray[np.int64], NDArray[np.float32]]:
+    """Read the static 68-point iBUG embedding as triangle indices and barycentric weights.
+
+    The file is SMIRK's (DECA-derived) ``landmark_embedding.npy``: a pickled dictionary whose
+    ``full_lmk_*`` entries are NumPy arrays. Its dynamic-contour tensors are skipped without
+    importing PyTorch. As for the model reader, the file must come from a trusted source.
+    """
+    # NumPy's public .npy header readers are not described by its typing stubs.
+    npy_format = cast(Any, np.lib.format)
+    with path.open("rb") as stream:
+        version = npy_format.read_magic(stream)
+        if version == (1, 0):
+            shape, _, dtype = npy_format.read_array_header_1_0(stream)
+        elif version == (2, 0):
+            shape, _, dtype = npy_format.read_array_header_2_0(stream)
+        else:
+            raise ValueError(f"Unsupported FLAME landmark embedding .npy version: {version}")
+        if shape != () or dtype != np.dtype(object):
+            raise ValueError("FLAME landmark embedding must be a pickled object scalar")
+        container = _EmbeddingUnpickler(stream, encoding="latin1").load()
+    document = container.item() if isinstance(container, np.ndarray) else container
+    if not isinstance(document, dict):
+        raise TypeError("FLAME landmark embedding must contain a dictionary")
+    if not {"full_lmk_faces_idx", "full_lmk_bary_coords"}.issubset(document):
+        raise ValueError("FLAME landmark embedding is missing full_lmk_* fields")
+    faces = _integer_array(document["full_lmk_faces_idx"], "full_lmk_faces_idx").reshape(-1)
+    weights = _float_array(document["full_lmk_bary_coords"], "full_lmk_bary_coords")
+    if faces.shape != (68,) or weights.size != 68 * 3:
+        raise ValueError("FLAME landmark embedding must define 68 barycentric landmarks")
+    weights = weights.reshape(68, 3)
+    if np.any(faces < 0) or not np.allclose(weights.sum(axis=1), 1, atol=1e-3):
+        raise ValueError("FLAME landmark embedding has invalid faces or barycentric weights")
+    return faces, weights
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,6 +1,7 @@
 import pickle
 import subprocess
 import sys
+from collections import OrderedDict
 from dataclasses import replace
 from pathlib import Path
 from types import ModuleType
@@ -255,3 +256,95 @@ assert not any(name in sys.modules for name in ('torch', 'mediapipe', 'chumpy', 
         check=False,
     )
     assert completed.returncode == 0, completed.stderr
+
+
+def embedding_document() -> dict[str, Any]:
+    faces = np.tile([0, 1], 34).astype(np.int64)[None]
+    weights = np.tile([0.2, 0.3, 0.5], (1, 68, 1)).astype(np.float32)
+    return {"full_lmk_faces_idx": faces, "full_lmk_bary_coords": weights}
+
+
+def write_embedding(tmp_path: Path, document: dict[str, Any] | None = None) -> Path:
+    path = tmp_path / "landmark_embedding.npy"
+    container = np.empty((), dtype=object)
+    container[()] = embedding_document() if document is None else document
+    np.save(path, container, allow_pickle=True)
+    return path
+
+
+def test_landmarks_interpolate_static_embedding_on_posed_meshes(tmp_path: Path) -> None:
+    decoder = FlameDecoder(write_model(tmp_path), landmark_embedding=write_embedding(tmp_path))
+    result = parameters()
+    result.global_pose[result.estimated, 2] = np.pi / 2
+    mesh = decoder.decode(result)
+    track = decoder.landmarks(mesh)
+    corners = mesh.vertices[:, model_document()["f"][np.tile([0, 1], 34)]]
+    expected = np.einsum("nlkc,k->nlc", corners, [0.2, 0.3, 0.5])
+    np.testing.assert_allclose(track.landmarks, expected, atol=1e-6)
+    assert track.landmarks.shape == (3, 68, 3) and track.landmarks.dtype == np.float32
+    assert np.all(np.isnan(track.landmarks[1]))
+    np.testing.assert_array_equal(track.detected, result.estimated)
+    np.testing.assert_array_equal(track.timestamps_seconds, result.timestamps_seconds)
+    assert decoder.provenance["landmark_embedding_sha256"] in track.topology
+    assert decoder.provenance["model_sha256"] in track.topology
+
+
+def test_landmark_embedding_skips_dynamic_torch_tensors_without_importing_torch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    document: dict[str, Any] = dict(embedding_document())
+    with monkeypatch.context() as patch:
+        utils, storage = ModuleType("torch._utils"), ModuleType("torch.storage")
+
+        def _load_from_bytes(blob: bytes) -> bytes:
+            return blob
+
+        def _rebuild_tensor_v2(*args: object) -> tuple[object, ...]:
+            return args
+
+        # Pickle records functions by module and qualified name, as for the real torch globals.
+        for function, module in ((_load_from_bytes, storage), (_rebuild_tensor_v2, utils)):
+            function.__module__, function.__qualname__ = module.__name__, function.__name__
+            setattr(module, function.__name__, function)
+        for module in (ModuleType("torch"), utils, storage):
+            patch.setitem(sys.modules, module.__name__, module)
+
+        class _Storage:
+            def __reduce__(self) -> tuple[object, ...]:
+                return (_load_from_bytes, (b"serialized tensor storage",))
+
+        class _Tensor:
+            def __reduce__(self) -> tuple[object, ...]:
+                return (_rebuild_tensor_v2, (_Storage(), 0, (2,), (1,), False, OrderedDict()))
+
+        document["dynamic_lmk_faces_idx"] = _Tensor()
+        path = write_embedding(tmp_path, document)
+    decoder = FlameDecoder(write_model(tmp_path), landmark_embedding=path)
+    # The fake torch modules were removed above: loading must not need them.
+    assert decoder.landmarks(decoder.decode(parameters())).landmark_count == 68
+
+
+@pytest.mark.parametrize("problem", ["global", "missing", "count", "face", "weights"])
+def test_landmark_embedding_is_validated(tmp_path: Path, problem: str) -> None:
+    document = embedding_document()
+    if problem == "global":
+        document["unexpected"] = Path("unsupported-embedding-object")
+    elif problem == "missing":
+        del document["full_lmk_bary_coords"]
+    elif problem == "count":
+        document["full_lmk_faces_idx"] = document["full_lmk_faces_idx"][:, :67]
+    elif problem == "face":
+        document["full_lmk_faces_idx"][0, 0] = 2
+    else:
+        document["full_lmk_bary_coords"][0, 0] = [0.5, 0.5, 0.5]
+    with pytest.raises(ValueError):
+        FlameDecoder(write_model(tmp_path), landmark_embedding=write_embedding(tmp_path, document))
+
+
+def test_landmarks_require_an_embedding_and_a_mesh_from_the_same_model(tmp_path: Path) -> None:
+    mesh = FlameDecoder(write_model(tmp_path)).decode(parameters())
+    with pytest.raises(ValueError, match="landmark_embedding"):
+        FlameDecoder(write_model(tmp_path)).landmarks(mesh)
+    decoder = FlameDecoder(write_model(tmp_path), landmark_embedding=write_embedding(tmp_path))
+    with pytest.raises(ValueError, match="this FLAME model"):
+        decoder.landmarks(replace(mesh, topology="flame-2020-generic-sha256-" + "c" * 64))
