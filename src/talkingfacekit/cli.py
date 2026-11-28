@@ -16,6 +16,7 @@ from talkingfacekit.active_speaker import ActiveSpeakerResult
 from talkingfacekit.analysis import AnalysisConfig
 from talkingfacekit.demo import render_benchmark_report
 from talkingfacekit.evaluation import (
+    BOUNDARY_COLLAR_SECONDS,
     EvaluationCaseResult,
     load_evaluation_cases,
     parse_evaluation_cases,
@@ -327,7 +328,17 @@ def _add_syncnet_arguments(parser: argparse.ArgumentParser) -> None:
         "--sync-tolerance-ms",
         type=float,
         default=80.0,
-        help="Maximum absolute offset passing sync; experimental default: 80 ms.",
+        help="Maximum distance from the expected offset passing sync; experimental default: 80 ms.",
+    )
+    parser.add_argument(
+        "--sync-expected-offset-ms",
+        type=float,
+        default=80.0,
+        help=(
+            "Center of the accepted offset range, positive for late audio; default: +80 ms, "
+            "the median of the benchmark tuning windows. Use 0 for the original symmetric "
+            "range. Selection only: exported audio is not shifted."
+        ),
     )
     parser.add_argument(
         "--sync-minimum-confidence",
@@ -429,6 +440,7 @@ def _make_analysis_config(arguments: argparse.Namespace) -> AnalysisConfig:
         tolerance_seconds=arguments.sync_tolerance_ms / 1000,
         minimum_confidence=arguments.sync_minimum_confidence,
         maximum_offset_seconds=arguments.sync_maximum_offset_seconds,
+        expected_offset_seconds=arguments.sync_expected_offset_ms / 1000,
     )
     if arguments.syncnet_model is None and synchronization_policy != SynchronizationPolicy():
         raise ValueError("sync thresholds require --syncnet-model")
@@ -671,6 +683,14 @@ def _evaluate_benchmark(arguments: argparse.Namespace) -> int:
         f"recall={_format_ratio(overall.recall)} "
         f"false_accept={overall.false_positive_seconds:.2f}s "
         f"missed={overall.false_negative_seconds:.2f}s"
+    )
+    collar = result.metrics_with_boundary_collar
+    print(
+        f"overall ignoring ±{BOUNDARY_COLLAR_SECONDS:g}s at human borders (secondary): "
+        f"precision={_format_ratio(collar.precision)} "
+        f"recall={_format_ratio(collar.recall)} "
+        f"false_accept={collar.false_positive_seconds:.2f}s "
+        f"missed={collar.false_negative_seconds:.2f}s"
     )
     if output_path is not None:
         result.save(output_path, overwrite=overwrite)

@@ -16,6 +16,13 @@ from talkingfacekit.analysis import TalkingFaceSegment, VideoAnalysisResult, dec
 # Absorbs float rounding of probed timestamps only; it is not an annotation tolerance.
 _MEDIA_END_EPSILON_SECONDS = 1e-6
 
+BOUNDARY_COLLAR_SECONDS = 0.5
+"""Half-width, in seconds, of the unscored time around each human border in secondary metrics.
+
+Human annotations use whole seconds, so time within ±0.5 s of a border cannot be judged reliably.
+The strict metrics, without a collar, remain the primary result.
+"""
+
 
 @dataclass(frozen=True, slots=True)
 class EvaluationInterval:
@@ -131,6 +138,13 @@ class EvaluationCaseResult:
         """Agreement before optional visual filtering, using the same human labels."""
         return score_evaluation_case(self.reference, self.predicted_before_visual_filter)
 
+    @property
+    def metrics_with_boundary_collar(self) -> EvaluationMetrics:
+        """Secondary agreement ignoring ``BOUNDARY_COLLAR_SECONDS`` around each human border."""
+        return score_evaluation_case(
+            self.reference, self.predicted, boundary_collar_seconds=BOUNDARY_COLLAR_SECONDS
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class EvaluationResult:
@@ -172,6 +186,13 @@ class EvaluationResult:
         """Micro-aggregate agreement before optional visual filtering."""
         return combine_evaluation_metrics(
             tuple(case.metrics_before_visual_filter for case in self.cases)
+        )
+
+    @property
+    def metrics_with_boundary_collar(self) -> EvaluationMetrics:
+        """Micro-aggregate secondary agreement with the ``BOUNDARY_COLLAR_SECONDS`` collar."""
+        return combine_evaluation_metrics(
+            tuple(case.metrics_with_boundary_collar for case in self.cases)
         )
 
     def save(self, path: str | Path, *, overwrite: bool = False) -> Path:
@@ -447,7 +468,10 @@ def verify_evaluation_videos(
 
 
 def score_evaluation_case(
-    case: EvaluationCase, predicted: tuple[EvaluationInterval, ...]
+    case: EvaluationCase,
+    predicted: tuple[EvaluationInterval, ...],
+    *,
+    boundary_collar_seconds: float = 0.0,
 ) -> EvaluationMetrics:
     """Compare predicted candidate runs with human-selected intervals by duration.
 
@@ -457,29 +481,44 @@ def score_evaluation_case(
         Human reference and scoring window.
     predicted
         Non-overlapping, ordered candidate intervals on the source timeline.
+    boundary_collar_seconds
+        Non-negative half-width, in seconds, of unscored time around each human border. Borders
+        are the start and end of every maximal selected run: touching selected intervals form one
+        run, and a border on the window edge still counts. Each collar is clipped to the window
+        and excluded from predictions and labels like ``ignore``. ``0.0`` (default) gives the
+        strict metric; ``BOUNDARY_COLLAR_SECONDS`` gives the secondary metric.
 
     Returns
     -------
     EvaluationMetrics
-        Overlap, erroneous selection, missed usable time, and ratios.
+        Overlap, erroneous selection, missed usable time, and ratios. ``ignored_seconds`` is all
+        unscored time: ignored intervals plus the collar outside them.
 
     Raises
     ------
     ValueError
-        If prediction intervals overlap or leave the case window.
+        If prediction intervals overlap or leave the case window, or the collar is negative or
+        not finite.
     """
+    if not math.isfinite(boundary_collar_seconds) or boundary_collar_seconds < 0:
+        raise ValueError("boundary_collar_seconds must be finite and non-negative")
     _validate_ordered_intervals(predicted, "predicted", case.window)
-    predicted_ignored = _overlap_seconds(predicted, case.ignored)
-    predicted_seconds = sum(interval.duration_seconds for interval in predicted) - predicted_ignored
-    selected_seconds = sum(interval.duration_seconds for interval in case.selected)
-    true_positive = _overlap_seconds(predicted, case.selected)
+    excluded = _merge_overlapping(
+        case.ignored + _boundary_collar(case.selected, case.window, boundary_collar_seconds)
+    )
+    predicted_total = sum(interval.duration_seconds for interval in predicted)
+    selected_total = sum(interval.duration_seconds for interval in case.selected)
+    agreed = _intersection(predicted, case.selected)
+    predicted_seconds = predicted_total - _overlap_seconds(predicted, excluded)
+    selected_seconds = selected_total - _overlap_seconds(case.selected, excluded)
+    true_positive = _overlap_seconds(predicted, case.selected) - _overlap_seconds(agreed, excluded)
     false_positive = max(0.0, predicted_seconds - true_positive)
     false_negative = max(0.0, selected_seconds - true_positive)
     return EvaluationMetrics(
         true_positive_seconds=true_positive,
         false_positive_seconds=false_positive,
         false_negative_seconds=false_negative,
-        ignored_seconds=sum(interval.duration_seconds for interval in case.ignored),
+        ignored_seconds=sum(interval.duration_seconds for interval in excluded),
         precision=true_positive / predicted_seconds if predicted_seconds > 0 else None,
         recall=true_positive / selected_seconds if selected_seconds > 0 else None,
     )
@@ -586,6 +625,59 @@ def _validate_ordered_intervals(
         if interval.start_seconds < previous_end or interval.end_seconds > window.end_seconds:
             raise ValueError(f"{name} must be ordered, non-overlapping, and inside the case window")
         previous_end = interval.end_seconds
+
+
+def _boundary_collar(
+    selected: tuple[EvaluationInterval, ...], window: EvaluationInterval, collar_seconds: float
+) -> tuple[EvaluationInterval, ...]:
+    """Return window-clipped collars around the start and end of each maximal selected run."""
+    if collar_seconds == 0:
+        return ()
+    borders: list[float] = []
+    for interval in selected:
+        if borders and interval.start_seconds <= borders[-1]:
+            borders[-1] = interval.end_seconds
+        else:
+            borders += [interval.start_seconds, interval.end_seconds]
+    collars: list[EvaluationInterval] = []
+    for border in borders:
+        start = max(window.start_seconds, border - collar_seconds)
+        end = min(window.end_seconds, border + collar_seconds)
+        if end > start:
+            collars.append(EvaluationInterval(start, end))
+    return tuple(collars)
+
+
+def _merge_overlapping(intervals: tuple[EvaluationInterval, ...]) -> tuple[EvaluationInterval, ...]:
+    """Sort and merge strictly overlapping intervals; touching intervals stay separate."""
+    merged: list[EvaluationInterval] = []
+    for interval in sorted(intervals, key=lambda item: item.start_seconds):
+        if merged and interval.start_seconds < merged[-1].end_seconds:
+            if interval.end_seconds > merged[-1].end_seconds:
+                merged[-1] = EvaluationInterval(merged[-1].start_seconds, interval.end_seconds)
+        else:
+            merged.append(interval)
+    return tuple(merged)
+
+
+def _intersection(
+    left: tuple[EvaluationInterval, ...], right: tuple[EvaluationInterval, ...]
+) -> tuple[EvaluationInterval, ...]:
+    """Intersect two ordered, non-overlapping interval lists."""
+    pieces: list[EvaluationInterval] = []
+    left_index = right_index = 0
+    while left_index < len(left) and right_index < len(right):
+        first = left[left_index]
+        second = right[right_index]
+        start = max(first.start_seconds, second.start_seconds)
+        end = min(first.end_seconds, second.end_seconds)
+        if end > start:
+            pieces.append(EvaluationInterval(start, end))
+        if first.end_seconds <= second.end_seconds:
+            left_index += 1
+        else:
+            right_index += 1
+    return tuple(pieces)
 
 
 def _overlap_seconds(

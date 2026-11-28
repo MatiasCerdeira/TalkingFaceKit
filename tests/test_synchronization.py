@@ -13,16 +13,64 @@ from talkingfacekit.synchronization import (
 )
 
 
-@pytest.mark.parametrize("lag", [-8, -4, 0, 2, 4, 8])
-def test_recovers_signed_offset_with_equal_support(lag: int) -> None:
+def _measure_lag(lag: int, policy: SynchronizationPolicy) -> SynchronizationWindow:
+    """Measure features whose audio copy is ``lag`` 25 Hz frames late (negative: early)."""
     visual = np.random.default_rng(12).normal(0, 4, (125, 32)).astype(np.float32)
     audio = np.roll(visual, lag, axis=0)
-    window = measure_feature_offset(
-        visual, audio, start_seconds=20, end_seconds=25, face_id=7, policy=SynchronizationPolicy()
+    return measure_feature_offset(
+        visual, audio, start_seconds=20, end_seconds=25, face_id=7, policy=policy
     )
+
+
+@pytest.mark.parametrize("lag", [-8, -4, -1, 0, 2, 4, 8])
+def test_zero_expected_offset_keeps_the_original_symmetric_tolerance(lag: int) -> None:
+    window = _measure_lag(lag, SynchronizationPolicy(expected_offset_seconds=0.0))
     assert window.estimated_offset_seconds == pytest.approx(lag / 25)
     assert window.status == ("offset_detected" if abs(lag) > 2 else "synchronized")
     assert window.confidence is not None and window.confidence > 3
+
+
+def test_default_policy_centers_an_80_ms_tolerance_on_80_ms_late_audio() -> None:
+    policy = SynchronizationPolicy()
+    assert policy.expected_offset_seconds == 0.08
+    assert policy.tolerance_seconds == 0.08
+    statuses = {lag: _measure_lag(lag, policy).status for lag in (-4, -1, 0, 2, 3, 5, 8)}
+    assert statuses == {
+        -4: "offset_detected",
+        -1: "offset_detected",
+        0: "synchronized",
+        2: "synchronized",
+        3: "synchronized",
+        5: "offset_detected",
+        8: "offset_detected",
+    }
+
+
+@pytest.mark.parametrize("lag", [0, 4])
+def test_centered_tolerance_bounds_are_inclusive(lag: int) -> None:
+    policy = SynchronizationPolicy()
+    assert policy.accepts_offset(lag / 25)
+    assert _measure_lag(lag, policy).status == "synchronized"
+    assert not policy.accepts_offset(lag / 25 + (0.04 if lag else -0.04))
+
+
+def test_large_early_audio_offset_is_still_rejected() -> None:
+    policy = SynchronizationPolicy()
+    assert not policy.accepts_offset(-0.56)
+    window = _measure_lag(-14, policy)
+    assert window.estimated_offset_seconds == pytest.approx(-0.56)
+    assert window.status == "offset_detected"
+    assert window.reason_codes == ("audio_video_offset",)
+
+
+def test_expected_offset_may_be_signed_but_must_stay_inside_the_search() -> None:
+    assert SynchronizationPolicy(expected_offset_seconds=-0.08).accepts_offset(-0.16)
+    with pytest.raises(ValueError, match="must be finite"):
+        SynchronizationPolicy(expected_offset_seconds=float("nan"))
+    with pytest.raises(ValueError, match="expected_offset_seconds"):
+        SynchronizationPolicy(expected_offset_seconds=0.92)
+    with pytest.raises(ValueError, match="expected_offset_seconds"):
+        SynchronizationPolicy(expected_offset_seconds=-0.92)
 
 
 def test_flat_similarity_and_search_boundary_cannot_pass() -> None:

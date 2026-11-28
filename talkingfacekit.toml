@@ -22,3 +22,4 @@ device = "cpu"
 # maximum_absolute_yaw_degrees = 70.0
 # [synchronization_policy]
 # tolerance_seconds = 0.08
+# expected_offset_seconds = 0.08  # center of the tolerance; 0.0 = symmetric around zero
