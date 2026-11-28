@@ -218,6 +218,60 @@ all animation frames, uses median display timing and does not overlay video. Loc
 comparison uses the pinned external SMIRK decoder and all available saved frames, independently
 from analytic synthetic tests for shape, expression, pose, joints, eyelids and absent-frame handling.
 
+An optional explicit `landmark_embedding` (SMIRK's DECA-derived `landmark_embedding.npy`) enables
+`FlameDecoder.landmarks(mesh)`, which interpolates the static 68 iBUG points barycentrically on
+the posed triangles of a mesh decoded with the same model, eyelid offsets included. It returns the
+existing `FaceLandmarkTrack` in native FLAME coordinates, NaN on absent rows, with the embedding
+and model hashes in its topology. The file is a pickled dictionary that also stores PyTorch
+tensors for DECA's view-dependent contour; the restricted reader maps those two torch globals to
+inert placeholders, keeps only the NumPy `full_lmk_*` arrays and never imports PyTorch. It remains
+a trusted-asset reader, not a sandbox, and the embedding is never bundled.
+
+### Rudimentary GNM Head v3.0 geometry
+
+`integrations.gnm.GnmHead` loads an explicit local GNM Head v3.0 `gnm_head.npz` and its
+`head_sparse_68.txt` landmark definition once. The official `google-gnm` package requires Python
+3.12+ and TensorFlow, so its equations are reimplemented in NumPy instead of importing it: linear
+identity (253) and expression (383) blend shapes over 17,821 vertices, identity-dependent joint
+positions, pose correctives from all four joints including the root, root-first forward
+kinematics and linear blend skinning. Rodrigues rotations reuse the FLAME decoder's helper. The
+archive is read with `allow_pickle=False`; only geometry fields are validated and kept as float32
+(about 145 MB). The joints are neck (root), head and both eyes: GNM has no jaw joint, so mouth
+opening is part of the linear expression basis. Native units are meters with +Y up, +Z forward
+and +X toward the subject's left, the same axes as FLAME2020.
+
+`decode` evaluates parameters stored as `FlameResult` extras (`gnm_identity`, `gnm_expression`,
+`gnm_rotations` axis-angle radians, `gnm_translation` meters) into the existing `FaceMeshTrack`,
+in bounded batches, with absent rows NaN and the source timeline and mask copied. It refuses
+parameters whose recorded `gnm_model_sha256` differs from the loaded asset. Triangles include
+skin, eyes, teeth and tongue. No camera projection, smoothing or interpolation is applied, no GNM
+file is bundled, and no runtime dependency is added.
+
+GNM has no image estimator, so `fit(result, landmarks)` retargets an existing reconstruction: it
+consumes a 68-point iBUG `FaceLandmarkTrack` in meters with GNM's axes, on the result's exact
+timeline and mask, such as `FlameDecoder.landmarks`. GNM itself does not import FLAME. Each
+estimated frame runs ten iterations: a Kabsch rigid alignment of GNM's bind-pose landmarks, then
+ridge least squares over all 636 identity and expression coefficients solved jointly with a
+linearized rigid correction, including root pose correctives at the landmarks. The rigid
+unknowns are eliminated through the precomputed ridge projector, a 6×6 solve per frame. Plain
+alternation was rejected: it needed about 640 iterations because rigid motion and some identity
+components trade off with almost no residual change. Ridge weights squared coefficients against
+squared millimeter residuals (default 3.0, the smallest tested value keeping the reference clip
+within GNM's typical ±3 range); components without landmark influence (teeth, tongue, eyeballs)
+remain near zero and unobserved. With 204 equations and 636 unknowns, the residual mostly
+reflects the regularization. The rigid rotation becomes the neck rotation and the translation is
+corrected for the identity-dependent neck joint, so GNM's forward model reproduces the fitted
+landmarks exactly. Head and eye rotations stay zero, not estimated. Identity is per frame, as for
+SMIRK shape; segment aggregation, smoothing and gap interpolation are separate future policies.
+
+Results are stored as `gnm_*` extras of a copy of the input `FlameResult`: identity, expression,
+rotations, translation and the per-frame landmark RMSE in meters (agreement with the target, not
+accuracy), NaN on absent rows, with their conventions and `gnm_*` provenance (asset hashes,
+reference revision, fit settings and target landmark topology). Core FLAME fields and existing
+extras are unchanged; the existing NPZ schema saves and reloads them without new persistence
+code. Extras normally hold backend output; these are a documented derived fit and never alter
+the FLAME estimate. Fitting refuses a result that already contains GNM parameters.
+
 ### Source-video and mesh comparison
 
 `render_face_mesh_html(..., source_video=...)` adds an offline side-by-side comparison without
@@ -880,6 +934,7 @@ validation and complete serialization. No runtime dependencies are added for thi
 | Backend-independent animated mesh contract | Makes triangle geometry reusable by renderers, exporters, and future model-fitting backends.           |
 | MediaPipe 468-vertex surface conversion    | Reuses the official 852-triangle topology while keeping relative-depth limitations explicit.           |
 | Plotly as optional HTML renderer           | Provides a portable interactive demonstration without coupling core mesh data to a graphics framework. |
+| GNM as landmark fit stored in FLAME extras | Adds a second head model without TensorFlow, Python 3.12 or new persistence; derived parameters stay explicit. |
 | Shared typed analysis and sequential collection | Python facades and CLI reuse one operation; per-source outcomes and atomic progress outputs preserve completed work. |
 | DeepTalk-ASD as experimental ASD backend   | Reuses a working face/VAD/LR-ASD pipeline while keeping its limitations outside the core.               |
 | Offline source-time DeepTalk scheduling    | Keeps A/V deterministic without presenting media timestamps as realtime wall-clock values.             |
