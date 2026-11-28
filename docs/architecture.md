@@ -428,8 +428,9 @@ minus best distance, not a probability. The ±80 ms / confidence 3.0 thresholds 
 and configurable; neither correct metadata nor a positive ASD score guarantees synchronization.
 A confident window passes when `|offset - expected_offset_seconds| <= tolerance_seconds`, inclusive.
 The default center is +80 ms, so the default accepted range is 0 to +160 ms. The center is the
-median of the 76 measurable windows of the 14 benchmark tuning cases (no held-out window was used),
-and equals the offset of the unshifted Piers clip in the controlled delay experiment
+median of the 76 measurable windows of the 14 benchmark v2 tuning cases (no held-out window was
+used); `niño` and `niño22` were then moved to tuning because the idea came from their errors. It
+equals the offset of the unshifted Piers clip in the controlled delay experiment
 ([SyncNet verification](research/syncnet_verification.md)); it is a property of this adaptation's
 measurements, not an independently annotated zero. Saved policies without `expected_offset_seconds`
 were centered on zero and must be read with `expected_offset_seconds=0.0`, not the new default.

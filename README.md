@@ -918,8 +918,8 @@ no una probabilidad. Los defaults experimentales son tolerancia de ±80 ms **cen
 y confianza mínima de 3.0: una ventana pasa si su offset está entre 0 y +160 ms. Se configuran con
 `--sync-tolerance-ms`, `--sync-expected-offset-ms` y `--sync-minimum-confidence` (en el TOML,
 `tolerance_seconds`, `expected_offset_seconds` y `minimum_confidence`). El centro de +80 ms es la
-mediana de las 76 ventanas medibles de los casos de ajuste del benchmark y coincide con el clip sin
-desplazar del experimento controlado; `--sync-expected-offset-ms 0` recupera la tolerancia
+mediana de las 76 ventanas medibles de los 14 casos de ajuste del benchmark v2 y coincide con el
+clip sin desplazar del experimento controlado; `--sync-expected-offset-ms 0` recupera la tolerancia
 simétrica anterior (±80 ms alrededor de cero). El efecto sobre el benchmark está en
 [el benchmark final](docs/research/benchmark_final.md). **El centro sólo cambia la selección: el clip
 exportado conserva el audio original**, así que puede llegar con hasta 160 ms de audio tarde. El

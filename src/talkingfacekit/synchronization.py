@@ -20,8 +20,10 @@ class SynchronizationPolicy:
 
     A confident window passes when ``|offset - expected_offset_seconds| <= tolerance_seconds``.
     The default expected offset, +0.08 s, is the median of the 76 measurable windows of the 14
-    benchmark tuning cases (no held-out case was used); it also equals the offset measured on the
-    unshifted Piers clip in the controlled delay experiment. With the default ±0.08 s tolerance a
+    cases that were benchmark tuning cases in benchmark v2 (no held-out window was used); it also
+    equals the offset measured on the unshifted Piers clip in the controlled delay experiment.
+    Because the idea came from reviewing held-out errors, ``niño`` and ``niño22`` were then moved
+    to the tuning group, as the benchmark rules require. With the default ±0.08 s tolerance a
     window passes from 0 to +0.16 s of late audio. This centers selection only: exported clips keep
     their original audio timing, so a selected clip can carry up to +0.16 s of late audio.
 

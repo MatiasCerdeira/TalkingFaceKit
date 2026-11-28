@@ -10,27 +10,37 @@ equipo:
 2. **Métrica secundaria con collar de ±0.5 s.** Además de la métrica estricta, que sigue siendo la
    principal, se informa una que no puntúa el tiempo a ±0.5 s de cada borde humano.
 
+**Grupos: 16 casos de ajuste y 4 reservados.** `niño.mp4` y `niño22.mp4` pasaron de reservados a
+ajuste siguiendo la regla de [`benchmark/README.md`](../../benchmark/README.md) (ver
+[aclaración](#aclaración-de-honestidad)). Todas las tablas usan esta agrupación, salvo la de
+[referencia con la agrupación del v2](#referencia-agrupación-del-v2-14--6).
+
 Las métricas estrictas se calculan igual que en el v2: por tiempo, sobre la línea temporal
 original, con agregados micro (sumas de segundos). F1 = 2·TP / (2·TP + FP + FN). N/D = cociente no
-definido. Los artefactos de la corrida no se versionan (ver [archivos](#archivos)).
+definido. Los artefactos de la corrida no se versionan (ver [archivos](#archivos)). Ninguna tabla
+volvió a correr modelos: todas salen de la misma corrida.
 
 ## Aclaración de honestidad
 
 - **El +80 ms se estimó sólo con casos de ajuste.** Es la mediana de las 76 ventanas medibles de
-  SyncNet de los 14 casos de ajuste del v2. No usa ninguna ventana de los reservados. Coincide con
-  el desfase que mide el clip original de Piers (20–25 s) en el
-  [experimento controlado](syncnet_verification.md).
-- **Pero la idea de centrar la tolerancia surgió al revisar los errores de los reservados.** Los
-  rechazos a +120/+160 ms de `niño` y `niño22` motivaron la prueba. Por eso **las métricas de
-  reservados con este default son optimistas**: son un indicio, no una validación sobre material
-  no visto.
-- [`benchmark/README.md`](../../benchmark/README.md) dice que un caso reservado deja de serlo si se
-  cambia una regla mirando sus errores. Este cambio cumple esa condición. Para comparar con el v2,
-  este documento sigue reportando los 6 casos como reservados. La tabla de grupos de
-  `benchmark/README.md` no se modificó; si `niño` y `niño22` pasan a ajuste, lo decide el equipo.
-  Como referencia se informa también el subgrupo de los 4 reservados restantes.
+  SyncNet de los 14 casos que eran de ajuste en el v2. No usa ninguna ventana de los reservados de
+  entonces. Coincide con el desfase que mide el clip original de Piers (20–25 s) en el
+  [experimento controlado](syncnet_verification.md). Con los 16 casos de ajuste actuales (88
+  ventanas medibles) la mediana sigue siendo +80 ms.
+- **Pero la idea de centrar la tolerancia surgió al revisar los errores de `niño` y `niño22`**, que
+  eran reservados: sus rechazos a +120/+160 ms motivaron la prueba.
+- **Por eso se reclasificaron, siguiendo la regla de `benchmark/README.md`:** "Un caso reservado
+  deja de serlo si se cambia una regla mirando sus errores; en ese caso, moverlo a ajuste en esta
+  tabla." La tabla de grupos de ese archivo ya registra el cambio.
+- **Los 4 reservados que quedan no motivaron este cambio.** Sus predicciones son idénticas a las
+  del v2, porque SyncNet decide lo mismo en esos videos. Son una estimación limpia respecto de este
+  cambio, pero muy chica: 33.1 s útiles en 181.1 s de ventana.
+- **Las cifras con la agrupación del v2 (14 / 6) se dejan sólo como referencia.** Con esa
+  agrupación, el 62.8 % de reservados es optimista y no debe informarse como resultado sobre
+  material no visto.
 - **Collar.** La definición exacta de "borde" se fijó para reproducir la referencia del equipo
-  sobre ajuste (P 98.0 / R 85.1 / F1 91.1), no mirando reservados. Ver [collar](#métrica-con-collar).
+  sobre los 14 casos de ajuste del v2 (P 98.0 / R 85.1 / F1 91.1), no mirando reservados. Ver
+  [collar](#métrica-con-collar).
 
 ## Resumen
 
@@ -39,36 +49,34 @@ columna:
 
 | Grupo | Casos | Útil humano (s) | Conservado librería (s) | Precisión | Recall | F1 | Mal conservados (s) | Útiles perdidos (s) | F1 collar ±0.5 s |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Ajuste | 14 | 292.0 | 286.7 | 93.7 % | 92.0 % | 92.9 % | 18.01 | 23.34 | 96.7 % |
-| Reservados | 6 | 79.9 | 74.2 | 65.2 % | 60.6 % | 62.8 % | 25.80 | 31.51 | 62.9 % |
+| Ajuste | 16 | 338.8 | 324.4 | 93.5 % | 89.5 % | 91.4 % | 21.17 | 35.59 | 95.3 % |
+| Reservados | 4 | 33.1 | 36.5 | 37.9 % | 41.8 % | 39.8 % | 22.64 | 19.26 | 40.8 % |
 | Total | 20 | 371.9 | 360.9 | 87.9 % | 85.3 % | 86.5 % | 43.81 | 54.85 | 90.1 % |
 
-Comparación con el v2 (misma corrida de modelos salvo la regla de aceptación de SyncNet):
+Comparación con la corrida v2, recalculada con la misma agrupación 16 / 4. Los modelos son los
+mismos; sólo cambia la regla de aceptación de SyncNet:
 
 | Grupo | Precisión v2 → final | Recall v2 → final | F1 v2 → final | F1 collar v2 → final | Mal conservados (s) v2 → final | Útiles perdidos (s) v2 → final |
 | --- | --- | --- | --- | --- | --- | --- |
-| Ajuste | 93.6 → 93.7 % | 82.1 → 92.0 % | **87.5 → 92.9 %** | 91.1 → 96.7 % | 16.37 → 18.01 | 52.30 → 23.34 |
-| Reservados | 41.2 → 65.2 % | 21.1 → 60.6 % | **27.9 → 62.8 %** | 29.2 → 62.9 % | 24.04 → 25.80 | 63.06 → 31.51 |
-| Total | 86.4 → 87.9 % | 69.0 → 85.3 % | **76.7 → 86.5 %** | 80.5 → 90.1 % | 40.41 → 43.81 | 115.36 → 54.85 |
-| Reservados sin `niño`/`niño22` | 37.9 → 37.9 % | 41.8 → 41.8 % | 39.8 → 39.8 % | 40.8 → 40.8 % | 22.64 → 22.64 | 19.26 → 19.26 |
+| Ajuste (16) | 93.2 → 93.5 % | 71.6 → 89.5 % | **81.0 → 91.4 %** | 85.2 → 95.3 % | 17.77 → 21.17 | 96.10 → 35.59 |
+| Reservados (4) | 37.9 → 37.9 % | 41.8 → 41.8 % | **39.8 → 39.8 %** | 40.8 → 40.8 % | 22.64 → 22.64 | 19.26 → 19.26 |
+| Total (20) | 86.4 → 87.9 % | 69.0 → 85.3 % | **76.7 → 86.5 %** | 80.5 → 90.1 % | 40.41 → 43.81 | 115.36 → 54.85 |
 
-- **Ajuste.** El recall sube de 82.1 a 92.0 % sin perder precisión: los útiles perdidos bajan de
-  52.3 a 23.3 s y los mal conservados suben sólo 1.6 s.
-- **Reservados.** El F1 pasa de 27.9 a 62.8 %, pero es una cifra optimista (ver
-  [aclaración](#aclaración-de-honestidad)). Toda la mejora viene de `niño` (17.9 → 88.4 %) y
-  `niño22` (0.0 → 68.1 %). Los otros 4 reservados quedan idénticos, con F1 39.8 %.
-- **SyncNet ahora mejora el resultado en vez de empeorarlo.** En el v2 la etapa estructural sola
-  superaba al pipeline completo. Ahora estructural + SyncNet supera a la estructural en todos los
-  grupos (total 82.3 → 87.4 %). En ajuste, SyncNet reduce a la mitad los mal conservados
-  (35.3 → 18.1 s) sin perder ningún segundo útil. Sólo quedan 3 ventanas rechazadas, a −560 y
-  −640 ms.
-- **El filtro visual no mejora el F1 en ningún grupo.** En reservados quita 5.7 s útiles (`NYC`
-  3.7 s por rostro chico, `niño` 1.9 s) y baja el F1 de 67.7 a 62.8 %. Sin el filtro, el total
-  sería 87.4 % en vez de 86.5 %.
-- **Collar.** En ajuste, el F1 con collar es 96.7 %: la mayor parte del error que queda está a
-  menos de medio segundo de un borde humano (mal conservados 18.0 → 5.1 s, útiles perdidos
-  23.3 → 11.3 s). En reservados casi no cambia (62.9 %): esos errores son tramos enteros, no
-  bordes.
+- **Ajuste.** El recall sube de 71.6 a 89.5 % sin perder precisión. Los útiles perdidos bajan de
+  96.1 a 35.6 s y los mal conservados suben 3.4 s. La mejora viene de 4 videos: `murphy3`,
+  `trump_mitad`, `niño` y `niño22`.
+- **Reservados.** Igual que en el v2: F1 39.8 %. La brecha con ajuste es grande, pero el grupo es
+  muy chico. Cada video pesa mucho, y `joerogan` 46–60 s, un caso ambiguo, explica 13.2 de los
+  22.6 s mal conservados.
+- **SyncNet ahora mejora el resultado.** En el v2 lo empeoraba en ajuste y en el total.
+  Estructural + SyncNet supera a la estructural sola en los tres grupos: ajuste 89.1 → 91.8 %, reservados 40.3 → 48.0 %, total
+  82.3 → 87.4 %.
+- **El filtro visual empeora el F1 en los tres grupos.** Después de SyncNet: ajuste 91.8 → 91.4 %,
+  reservados 48.0 → 39.8 %, total 87.4 → 86.5 %.
+- **Collar.** En ajuste el F1 con collar es 95.3 %. La mayor parte del error que queda está a menos
+  de medio segundo de un borde humano: los mal conservados pasan de 21.2 a 6.7 s y los útiles
+  perdidos de 35.6 a 19.6 s. En reservados casi no cambia (40.8 %), porque esos errores son tramos
+  enteros, no bordes.
 - **Tiempo.** RTF 3.61, es decir 216.3 s de cómputo por minuto de video. DeepTalk se lleva el 83 %
   y SyncNet el 17 %. El cambio no agrega costo: la diferencia de +3 % con el v2 es variación entre
   corridas (ver [tiempos](#tiempos)).
@@ -94,11 +102,20 @@ Sin parámetros extra: todos los valores son los defaults nuevos de la librería
 | Métrica secundaria | collar ±0.5 s alrededor de cada borde humano (`boundary_collar_seconds`) |
 
 - **Código:** commit `01e4b68` en `syncnet-offset`, sin cambios locales (`code_revision` del JSON).
-  El commit siguiente sólo agrega este documento y enlaces desde el README y el v2.
+  Los commits siguientes sólo cambian documentación y la tabla de grupos; no cambian el análisis.
 - **Datos:** manifiesto `benchmark/manifest.json`, SHA-256
   `70ba8adf61e92cddfbbc0ab6030cdde6d2b202fb6a8e895c2c368a8438e484c6`, igual que el v2 recalculado.
-  20 casos, 1113.1 s de ventana, 18 videos fuente.
-- **Grupos:** los mismos del v2 (ver [aclaración](#aclaración-de-honestidad)).
+  20 casos, 1113.1 s de ventana, 18 videos fuente. El manifiesto no registra grupos, así que la
+  reclasificación no lo cambia.
+- **Grupos:** la tabla de [`benchmark/README.md`](../../benchmark/README.md):
+  - **Ajuste (16):**
+    - los 14 del v2: `A_Flute_on_the_Space_Station.webm`, `Entrevista_01.webm`,
+      `FactsMatter2016.webm`, `How-to-start.mp4`, `Piers_Sellers_JSC_2016_interview.mp4`,
+      `anne1.mp4`, `anne2.mp4`, `murphy1.mp4`, `murphy2.mp4`, `murphy3.mp4`, `JetJ.mp4`,
+      `trump_inicio.mp4`, `trump_mitad.mp4`, `tfk_iphone_1,5min.mp4`;
+    - más `niño.mp4` y `niño22.mp4`.
+  - **Reservados (4):** `How to Record Professional Quality Street Interviews.mp4`,
+    `Mastering Street Interviews.mp4`, `NYC Street Interviews.mp4`, `joerogan.mp4`.
 - **Hardware:** el mismo equipo del v2. Intel Core i5-12450H (12 CPUs lógicas), 15 GB RAM, sin GPU,
   Linux 7.0.0 x86_64.
 - **Versiones:** Python 3.11.16, deeptalk-asd 0.3.1, onnxruntime 1.30.0, torch 2.14.1 (CPU),
@@ -111,22 +128,30 @@ estricta no hay tramos `ignore` en estos 20 casos.
 
 | Grupo | Casos | Ventana (s) | Útil humano (s) | Conservado (s) | Métrica | Precisión | Recall | F1 | Mal conservados (s) | Útiles perdidos (s) | Sin puntuar (s) |
 | --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Ajuste | 14 | 825.0 | 292.0 | 286.7 | Estricta | 93.7 % | 92.0 % | 92.9 % | 18.01 | 23.34 | 0.0 |
-| | | | | | Collar ±0.5 s | 97.9 % | 95.6 % | 96.7 % | 5.11 | 11.27 | 71.5 |
-| Reservados | 6 | 288.1 | 79.9 | 74.2 | Estricta | 65.2 % | 60.6 % | 62.8 % | 25.80 | 31.51 | 0.0 |
-| | | | | | Collar ±0.5 s | 63.0 % | 62.8 % | 62.9 % | 22.74 | 23.00 | 35.1 |
+| Ajuste | 16 | 932.0 | 338.8 | 324.4 | Estricta | 93.5 % | 89.5 % | 91.4 % | 21.17 | 35.59 | 0.0 |
+| | | | | | Collar ±0.5 s | 97.6 % | 93.2 % | 95.3 % | 6.71 | 19.61 | 95.0 |
+| Reservados | 4 | 181.1 | 33.1 | 36.5 | Estricta | 37.9 % | 41.8 % | 39.8 % | 22.64 | 19.26 | 0.0 |
+| | | | | | Collar ±0.5 s | 36.9 % | 45.7 % | 40.8 % | 21.14 | 14.66 | 11.6 |
 | Total | 20 | 1113.1 | 371.9 | 360.9 | Estricta | 87.9 % | 85.3 % | 86.5 % | 43.81 | 54.85 | 0.0 |
 | | | | | | Collar ±0.5 s | 91.0 % | 89.1 % | 90.1 % | 27.85 | 34.27 | 106.6 |
-| Reservados sin `niño`/`niño22` | 4 | 181.1 | 33.1 | 36.5 | Estricta | 37.9 % | 41.8 % | 39.8 % | 22.64 | 19.26 | 0.0 |
-| | | | | | Collar ±0.5 s | 36.9 % | 45.7 % | 40.8 % | 21.14 | 14.66 | 11.6 |
 
 - El collar deja sin puntuar 106.6 s, el 9.6 % de la ventana total.
-- En ajuste, el collar elimina el 72 % de los segundos mal conservados y el 52 % de los útiles
+- En ajuste, el collar elimina el 68 % de los segundos mal conservados y el 45 % de los útiles
   perdidos. Esos errores son, sobre todo, diferencias de borde con anotaciones a segundos enteros.
-- En reservados, la precisión con collar es menor que la estricta (65.2 → 63.0 %). Los segundos
+- En reservados, la precisión con collar es menor que la estricta (37.9 → 36.9 %). Los segundos
   mal conservados son tramos que el humano no usaría, como `joerogan` 46–60 s, y no bordes. Al
   quitar bordes correctos, su peso relativo sube.
-- El subgrupo de 4 reservados no cambia respecto del v2: SyncNet aprueba lo mismo en esos videos.
+
+### Referencia: agrupación del v2 (14 / 6)
+
+Misma corrida, con los grupos de antes de la reclasificación. Sirve para comparar con el informe
+v2 y con la variante calculada antes. **El grupo reservado de 6 incluye `niño` y `niño22`, así que
+su resultado es optimista y no debe usarse como estimación sobre material no visto.**
+
+| Grupo | Casos | Precisión | Recall | F1 | F1 v2 | F1 collar ±0.5 s | Mal conservados (s) | Útiles perdidos (s) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ajuste v2 | 14 | 93.7 % | 92.0 % | 92.9 % | 87.5 % | 96.7 % | 18.01 | 23.34 |
+| Reservados v2 (optimista) | 6 | 65.2 % | 60.6 % | 62.8 % | 27.9 % | 62.9 % | 25.80 | 31.51 |
 
 ## Análisis por etapas
 
@@ -140,51 +165,47 @@ Mismos candidatos estructurales en todas las filas. Cómo se obtuvo cada etapa:
   de la corrida auxiliar sin SyncNet del v2.
   - Esa combinación es exacta: el filtro decide cada candidato por separado y DeepTalk reprodujo
     los mismos candidatos estructurales en los 20 casos.
+- **F1 v2:** la misma etapa con las predicciones del v2 y la agrupación 16 / 4. Estructural y
+  + visual no dependen de la tolerancia de SyncNet, así que coinciden.
 
 | Grupo | Etapas | Precisión | Recall | F1 | Mal conservados (s) | Útiles perdidos (s) | F1 collar ±0.5 s | F1 v2 |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Ajuste | Estructural | 88.4 % | 92.0 % | 90.2 % | 35.30 | 23.26 | 93.5 % | 90.2 % |
-| Ajuste | Estructural + visual | 88.4 % | 92.0 % | 90.2 % | 35.10 | 23.34 | 93.6 % | 90.2 % |
-| Ajuste | Estructural + SyncNet | 93.7 % | 92.0 % | 92.9 % | 18.09 | 23.26 | 96.7 % | 87.5 % |
-| Ajuste | Completa (+SyncNet +visual) | 93.7 % | 92.0 % | 92.9 % | 18.01 | 23.34 | 96.7 % | 87.5 % |
-| Reservados | Estructural | 48.9 % | 73.8 % | 58.8 % | 61.48 | 20.96 | 56.9 % | 58.8 % |
-| Reservados | Estructural + visual | 47.5 % | 60.6 % | 53.2 % | 53.52 | 31.51 | 51.4 % | 53.2 % |
-| Reservados | Estructural + SyncNet | 67.7 % | 67.7 % | 67.7 % | 25.84 | 25.84 | 68.3 % | 33.1 % |
-| Reservados | Completa (+SyncNet +visual) | 65.2 % | 60.6 % | 62.8 % | 25.80 | 31.51 | 62.9 % | 27.9 % |
+| Ajuste | Estructural | 88.2 % | 90.1 % | 89.1 % | 40.90 | 33.60 | 92.5 % | 89.1 % |
+| Ajuste | Estructural + visual | 88.2 % | 89.5 % | 88.8 % | 40.70 | 35.59 | 92.2 % | 88.8 % |
+| Ajuste | Estructural + SyncNet | 93.5 % | 90.1 % | 91.8 % | 21.25 | 33.60 | 95.7 % | 81.0 % |
+| Ajuste | Completa (+SyncNet +visual) | 93.5 % | 89.5 % | 91.4 % | 21.17 | 35.59 | 95.3 % | 81.0 % |
+| Reservados | Estructural | 28.7 % | 67.9 % | 40.3 % | 55.88 | 10.62 | 38.6 % | 40.3 % |
+| Reservados | Estructural + visual | 22.4 % | 41.8 % | 29.2 % | 47.92 | 19.26 | 28.8 % | 29.2 % |
+| Reservados | Estructural + SyncNet | 43.7 % | 53.2 % | 48.0 % | 22.68 | 15.50 | 48.9 % | 48.0 % |
+| Reservados | Completa (+SyncNet +visual) | 37.9 % | 41.8 % | 39.8 % | 22.64 | 19.26 | 40.8 % | 39.8 % |
 | Total | Estructural | 77.2 % | 88.1 % | 82.3 % | 96.78 | 44.22 | 84.6 % | 82.3 % |
 | Total | Estructural + visual | 78.2 % | 85.3 % | 81.5 % | 88.62 | 54.85 | 84.0 % | 81.5 % |
 | Total | Estructural + SyncNet | 88.0 % | 86.8 % | 87.4 % | 43.93 | 49.10 | 90.9 % | 77.4 % |
 | Total | Completa (+SyncNet +visual) | 87.9 % | 85.3 % | 86.5 % | 43.81 | 54.85 | 90.1 % | 76.7 % |
 
-El v2 informaba 58.9 % para reservados estructural. El valor exacto es 58.846 %, así que el
-redondeo correcto es 58.8 %: el v2 tenía un error de redondeo, no hay diferencia de datos.
-
 **SyncNet.**
 - Con la tolerancia centrada, SyncNet mejora el F1 sobre la etapa estructural en los tres grupos:
-  ajuste 90.2 → 92.9 %, reservados 58.8 → 67.7 %, total 82.3 → 87.4 %. En el v2 lo empeoraba.
+  ajuste 89.1 → 91.8 %, reservados 40.3 → 48.0 %, total 82.3 → 87.4 %. En el v2 empeoraba ajuste y
+  total.
 - **Ajuste:**
-  - mal conservados 35.30 → 18.09 s. Son `Entrevista_01`, −14.77 s (6–13 s rechazado a −560 ms;
-    16–18 s y 26–31.77 s inciertos), y `murphy2`, −2.44 s (incierto);
-  - útiles perdidos sin cambio (23.26 s). El humano no marcó nada donde SyncNet rechaza o deja
+  - mal conservados 40.90 → 21.25 s. Son `Entrevista_01`, −14.77 s (6–13 s rechazado a −560 ms;
+    16–18 s y 26–31.77 s inciertos), y −2.44 s cada uno de `murphy2` y `niño` (inciertos);
+  - útiles perdidos sin cambio (33.60 s). El humano no marcó nada donde SyncNet rechaza o deja
     incierto.
 - **Reservados:**
-  - mal conservados 61.48 → 25.84 s. Son `joerogan`, −33.20 s (4–37.2 s incierto), y `niño`,
-    −2.44 s (incierto);
-  - útiles perdidos 20.96 → 25.84 s. Son `Mastering` 2.88 s (29.16–32.04 s, rechazado a
-    −640 ms) y `How to Record` 2.00 s (0–2 s, incierto).
+  - mal conservados 55.88 → 22.68 s. Es `joerogan`, −33.20 s (4–37.2 s incierto);
+  - útiles perdidos 10.62 → 15.50 s. Son `Mastering` 2.88 s (29.16–32.04 s, rechazado a −640 ms)
+    y `How to Record` 2.00 s (0–2 s, incierto).
 - Casi todo el ahorro en mal conservados viene de candidatos **inciertos**. Quedan así porque
   alguna de sus ventanas no se pudo verificar, y no se aprueban. Las causas son confianza < 3.0,
   un hueco en el rostro o una discontinuidad del audio. Esa parte no depende de la tolerancia y ya
-  estaba en el v2. Lo que cambió es que el
-  centro en +80 ms dejó de rechazar los +120/+160 ms de `niño`, `niño22`, `trump_mitad` y
-  `murphy3`.
-- La pregunta del v2 sobre cuánto cuesta un segundo mal conservado frente a uno perdido sigue
-  abierta, pero ya no decide nada: con este default, SyncNet mejora ambos errores en ajuste.
+  estaba en el v2. Lo que cambió es que el centro en +80 ms dejó de rechazar los +120/+160 ms de
+  `niño`, `niño22`, `trump_mitad` y `murphy3`, hoy todos de ajuste.
 
 **Filtro visual.**
-- En ajuste casi no actúa (±0.08 s).
-- En reservados, después de SyncNet, quita 5.67 s útiles y sólo 0.04 s mal conservados. Los útiles
-  son `NYC Street Interviews` 3.68 s (`face_too_small_pixels`) y `niño` 1.91 s.
+- En ajuste, después de SyncNet, quita 1.99 s útiles (`niño` 1.91 s) y 0.08 s mal conservados.
+- En reservados quita 3.76 s útiles (`NYC Street Interviews` 3.68 s, `face_too_small_pixels`) y
+  0.04 s mal conservados.
 - Es experimental y sigue en el pipeline porque es la configuración pedida. Por F1, la mejor
   configuración medida es estructural + SyncNet (total 87.4 %).
 
@@ -193,26 +214,29 @@ redondeo correcto es 58.8 %: el v2 tenía un error de redondeo, no hay diferenci
 Las 113 ventanas tienen los mismos límites, offsets, confianzas e incertidumbre que en el v2. Sólo
 cambia la regla de aceptación.
 
-| Offset medido | Ajuste | Reservados | Total | v2 (±80 ms en 0) | Final (±80 ms en +80) |
+| Offset medido | Ajuste (16) | Reservados (4) | Total | v2 (±80 ms en 0) | Final (±80 ms en +80) |
 | --- | ---: | ---: | ---: | --- | --- |
 | −640 ms | 0 | 1 | 1 | rechazada | rechazada |
 | −560 ms | 2 | 0 | 2 | rechazada | rechazada |
 | 0 ms | 11 | 5 | 16 | pasa | pasa (borde inclusivo) |
 | +40 ms | 24 | 10 | 34 | pasa | pasa |
-| +80 ms | 36 | 4 | 40 | pasa | pasa |
-| +120 ms | 3 | 8 | 11 | rechazada | pasa |
-| +160 ms | 0 | 1 | 1 | rechazada | pasa (borde inclusivo) |
-| Incierta (6 con confianza < 3.0, 1 hueco de rostro, 1 discontinuidad de audio) | 4 | 4 | 8 | incierta | incierta |
-| **Total** | 80 | 33 | 113 | | |
+| +80 ms | 39 | 1 | 40 | pasa | pasa |
+| +120 ms | 11 | 0 | 11 | rechazada | pasa |
+| +160 ms | 1 | 0 | 1 | rechazada | pasa (borde inclusivo) |
+| Incierta (6 con confianza < 3.0, 1 hueco de rostro, 1 discontinuidad de audio) | 5 | 3 | 8 | incierta | incierta |
+| **Total** | 93 | 20 | 113 | | |
 
-- La mediana de las 76 ventanas medibles de ajuste es +80 ms, igual que en el v2. En reservados
-  (29 medibles, no usadas) es +40 ms.
-- Cambian de rechazada a sincronizada 12 ventanas: 11 a +120 ms y 1 a +160 ms.
+- **Medianas de las ventanas medibles:**
+  - 14 casos de ajuste del v2 (76 ventanas, con las que se estimó el centro): +80 ms;
+  - 16 casos de ajuste actuales (88 ventanas): +80 ms;
+  - 4 reservados (17 ventanas, no usadas): +40 ms.
+- **12 ventanas pasan de rechazadas a sincronizadas**, 11 a +120 ms y 1 a +160 ms, todas de casos
+  de ajuste:
   - `niño`: 5 ventanas, 5 candidatos;
   - `niño22`: 4 ventanas, 4 candidatos;
   - `trump_mitad`: 2 ventanas, 2 candidatos;
   - `murphy3`: 1 ventana, 1 candidato.
-- Decisiones por candidato:
+- **Decisiones por candidato:**
   - v2: 42 aprobados, 6 inciertos, 14 rechazados;
   - final: 54 aprobados, 6 inciertos, 2 rechazados (`Entrevista_01` 6–13 s y `Mastering`
     29.16–32.04 s).
@@ -226,8 +250,8 @@ librería, sobre 1113.1 s de media existente.
 
 | Grupo | Media (s) | DeepTalk (s) | SyncNet (s) | Filtro visual (s) | Total (s) | RTF | s por min de video |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Ajuste | 825.0 | 2453.1 | 479.4 | 0.47 | 2933.0 | 3.56 | 213.3 |
-| Reservados | 288.1 | 879.6 | 200.7 | 0.15 | 1080.5 | 3.75 | 225.0 |
+| Ajuste (16) | 932.0 | 2778.4 | 553.5 | 0.53 | 3332.5 | 3.58 | 214.5 |
+| Reservados (4) | 181.1 | 554.2 | 126.6 | 0.09 | 681.0 | 3.76 | 225.6 |
 | Total | 1113.1 | 3332.6 | 680.2 | 0.62 | 4013.5 | 3.61 | 216.3 |
 
 El total incluye 0.07 s de pasos menores fuera de las tres etapas.
@@ -245,8 +269,8 @@ El total incluye 0.07 s de pasos menores fuera de las tres etapas.
 - **Memoria:** máximo 1.11 GB (v2: 1.08 GB).
 - **Diferencia con el v2:** +115 s (+3.0 %), de los cuales +111 s son de DeepTalk.
   - No la explica el cambio: DeepTalk recibe la misma entrada y produjo los mismos candidatos.
-  - Se concentra en 5 casos de ajuste: `A_Flute` +60.3 s (+18 %), `FactsMatter` +23.7 s,
-    `Piers` +20.5 s, `anne2` +13.6 s y `anne1` +8.1 s.
+  - Se concentra en 5 casos: `A_Flute` +60.3 s (+18 %), `FactsMatter` +23.7 s, `Piers` +20.5 s,
+    `anne2` +13.6 s y `anne1` +8.1 s.
   - Los otros 15 casos quedan entre −10.4 y +1.3 s.
   - Es variación entre corridas en un equipo de escritorio.
 - **SyncNet:** +4.4 s (+0.7 %). Mide las mismas 113 ventanas; la regla nueva sólo cambia qué
@@ -256,7 +280,8 @@ El total incluye 0.07 s de pasos menores fuera de las tres etapas.
 
 ## Resultados por video
 
-Métrica estricta, salvo la última columna. Ventana en segundos del video original.
+Métrica estricta, salvo la última columna. Ventana en segundos del video original. Las filas en
+negrita son los videos que cambian respecto del v2.
 
 | Video | Grupo | Ventana (s) | Útil humano (s) | Conservado (s) | P | R | F1 | F1 v2 | F1 collar |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -271,28 +296,28 @@ Métrica estricta, salvo la última columna. Ventana en segundos del video origi
 | `tfk_iphone_1,5min.mp4` | Ajuste | 0–93 | 30.0 | 27.7 | 100.0 % | 92.4 % | 96.0 % | 96.0 % | 98.2 % |
 | `murphy1.mp4` | Ajuste | 0–35 | 0.0 | 0.0 | N/D | N/D | N/D | N/D | N/D |
 | `murphy2.mp4` | Ajuste | 0–38 | 27.0 | 28.2 | 89.9 % | 94.0 % | 91.9 % | 91.9 % | 99.0 % |
-| `murphy3.mp4` | Ajuste | 0–47 | 14.0 | 14.5 | 82.6 % | 85.7 % | **84.2 %** | 30.7 % | 91.8 % |
+| **`murphy3.mp4`** | Ajuste | 0–47 | 14.0 | 14.5 | 82.6 % | 85.7 % | **84.2 %** | 30.7 % | 91.8 % |
+| **`niño.mp4`** | Ajuste (antes reservado) | 0–66 | 29.2 | 27.8 | 90.6 % | 86.2 % | **88.4 %** | 17.9 % | 90.2 % |
+| **`niño22.mp4`** | Ajuste (antes reservado) | 0–41 | 17.6 | 9.9 | 94.4 % | 53.2 % | **68.1 %** | 0.0 % | 68.9 % |
 | `trump_inicio.mp4` | Ajuste | 0–34 | 15.0 | 10.8 | 92.6 % | 66.7 % | 77.5 % | 77.5 % | 80.1 % |
-| `trump_mitad.mp4` | Ajuste | 0–37 | 22.0 | 21.6 | 92.4 % | 90.7 % | **91.6 %** | 0.0 % | 95.5 % |
+| **`trump_mitad.mp4`** | Ajuste | 0–37 | 22.0 | 21.6 | 92.4 % | 90.7 % | **91.6 %** | 0.0 % | 95.5 % |
 | `How to Record Professional Quality Street Interviews.mp4` | Reservados | 0–90 | 5.0 | 3.4 | 0.0 % | 0.0 % | 0.0 % | 0.0 % | 0.0 % |
 | `Mastering Street Interviews.mp4` | Reservados | 16–39.1 | 15.1 | 12.9 | 52.9 % | 45.3 % | 48.8 % | 48.8 % | 46.9 % |
 | `NYC Street Interviews.mp4` | Reservados | 0–8 | 5.0 | 0.0 | N/D | 0.0 % | 0.0 % | 0.0 % | 0.0 % |
 | `joerogan.mp4` | Reservados | 0–60 | 8.0 | 20.2 | 34.7 % | 87.5 % | 49.7 % | 49.7 % | 49.7 % |
-| `niño.mp4` | Reservados | 0–66 | 29.2 | 27.8 | 90.6 % | 86.2 % | **88.4 %** | 17.9 % | 90.2 % |
-| `niño22.mp4` | Reservados | 0–41 | 17.6 | 9.9 | 94.4 % | 53.2 % | **68.1 %** | 0.0 % | 68.9 % |
 
-Sólo cambian los 4 videos en negrita; los otros 16 tienen exactamente las mismas predicciones que
-en el v2. En `A_Flute`, `Entrevista_01` y `murphy1` ni el humano ni la librería conservan nada. Las
-causas de error de los videos sin cambios están en el
-[v2](benchmark_v2.md#errores-más-notorios-por-video-para-revisar-en-el-comparador).
+- Los otros 16 videos tienen exactamente las mismas predicciones que en el v2.
+- En `A_Flute`, `Entrevista_01` y `murphy1` ni el humano ni la librería conservan nada.
+- Las causas de error de los videos sin cambios están en el
+  [v2](benchmark_v2.md#errores-más-notorios-por-video-para-revisar-en-el-comparador).
 
 ## Verificación contra la variante calculada
 
 Antes de correr modelos, se re-juzgaron las ventanas guardadas del v2 con el código nuevo:
 
 - con `expected_offset_seconds = 0` se reprodujeron exactamente las 20 predicciones del v2;
-- con el default nuevo se obtuvo la variante "*c* global +80 ms" del v2: ajuste F1 92.854 %,
-  reservados 62.808 %, total 86.536 %;
+- con el default nuevo se obtuvo la variante "*c* global +80 ms" del v2, con la agrupación 14 / 6:
+  ajuste F1 92.854 %, reservados 62.808 %, total 86.536 %;
 - el collar sobre la corrida v2 reprodujo la referencia de ajuste: P 98.001 / R 85.130 /
   F1 91.113 %.
 
@@ -315,10 +340,21 @@ comprobaciones:
     total;
   - el F1 de cada etapa y grupo coincide con el esperado.
 
+Las tablas con la agrupación 16 / 4 salen de la misma corrida, sin volver a correr modelos. Su
+verificación pasó 90 de 90 comprobaciones: las 82 anteriores sin las 9 que esperaban valores de la
+agrupación 14 / 6, más estas:
+
+- la agrupación 14 / 6 sigue dando ajuste 92.9 % y reservados 62.8 %;
+- el total de cada etapa no cambia (82.3 / 81.5 / 87.4 / 86.5 %);
+- ajuste + reservados suman exactamente el total, en cada etapa y en ambas métricas;
+- los 4 reservados dan F1 39.8 %, el valor del subgrupo informado antes, con predicciones
+  idénticas a las del v2.
+
 **Diferencias encontradas:** ninguna en predicciones ni métricas. Las únicas diferencias son:
 
 - el tiempo de cómputo (+3 %, variación entre corridas, ver [tiempos](#tiempos));
-- el redondeo de 58.9 % del v2 para reservados estructural (exacto 58.846 %).
+- un redondeo del v2: informaba 58.9 % para la etapa estructural de sus 6 reservados, pero el valor
+  exacto es 58.846 %, es decir 58.8 %.
 
 ## Métrica con collar
 
@@ -330,7 +366,7 @@ acuerdo sin esa zona.
 `talkingfacekit.evaluation`):
 
 1. Se unen los tramos `selected` humanos que se tocan. Por ejemplo, `murphy2` anotado como
-   (…, 19) y (19, …) es un solo tramo, sin borde en 19 s.
+   (13, 19) y (19, 23) es un solo tramo, sin borde en 19 s.
 2. Los bordes son el inicio y el fin de cada tramo unido, incluidos los que coinciden con el borde
    de la ventana.
 3. Alrededor de cada borde se toma [borde − 0.5 s, borde + 0.5 s], recortado a la ventana.
@@ -344,8 +380,8 @@ acuerdo sin esa zona.
 - La consola de `evaluate-benchmark` la imprime como línea secundaria. El comparador HTML y los
   gráficos siguen usando la estricta.
 
-**Alternativas probadas** sobre ajuste de la corrida v2, para elegir la definición que reproduce la
-referencia del equipo (98.0 / 85.1 / 91.1):
+**Alternativas probadas** sobre los 14 casos de ajuste de la corrida v2, para elegir la definición
+que reproduce la referencia del equipo (98.0 / 85.1 / 91.1):
 
 | Variante | Precisión | Recall | F1 |
 | --- | ---: | ---: | ---: |
@@ -361,10 +397,12 @@ Las tres difieren en menos de 0.4 puntos.
   aceptan. Un clip aceptado conserva el audio original y puede llegar con hasta 160 ms de audio
   tarde. Para entrenar un modelo con audio, eso importa más que para el acuerdo con la anotación.
   Corregirlo requiere desplazar el audio al exportar, y eso no está implementado.
-- **Reservados optimistas y chicos.** 6 videos y 79.9 s útiles. La mejora se concentra en 2 videos
-  que motivaron el cambio (ver [aclaración](#aclaración-de-honestidad)). Para una validación
-  limpia hace falta material reservado nuevo y repetir el experimento de desplazamientos conocidos
-  sobre varios videos de ajuste.
+- **Grupo reservado muy chico.** Son 4 videos y 33.1 s útiles.
+  - `How to Record` y `NYC` aportan 5 s útiles cada uno.
+  - `joerogan` 46–60 s, ambiguo, pesa más de la mitad de los mal conservados.
+  - La brecha con ajuste es clara, pero el valor de 39.8 % es muy impreciso.
+  - Para una validación más firme hace falta material reservado nuevo y repetir el experimento de
+    desplazamientos conocidos sobre varios videos de ajuste.
 - **Cuantización de SyncNet.** Los offsets vienen en pasos de 40 ms y 17 ventanas caen justo en los
   bordes del rango aceptado.
 - **Anotadores.** Una sola anotación por video, a segundos enteros; no se midió acuerdo entre
@@ -380,11 +418,13 @@ Las tres difieren en menos de 0.4 puntos.
 Ninguno se versiona. Quedan en `reports/benchmark-final/` del equipo donde se corrió:
 
 - `evaluation.json`: la corrida completa;
-- `evaluation-ajuste.json` y `evaluation-reservados.json`: la corrida separada por grupo, con
-  totales recalculados con `combine_evaluation_metrics`;
+- `evaluation-ajuste.json` y `evaluation-reservados.json`: la corrida separada con la agrupación
+  16 / 4, con totales recalculados con `combine_evaluation_metrics`;
 - `comparison.html`: comparador humano/librería (`render-benchmark`);
-- `graficos/` y `graficos-por-grupo/`: gráficos con sus CSV/JSON de métricas (`graficar`);
-- `final-tables.json`: las tablas de este documento y las 82 comprobaciones;
+- `graficos/` y `graficos-por-grupo/` (16 / 4): gráficos con sus CSV/JSON de métricas
+  (`graficar`);
+- `final-tables-16-4.json`: las tablas de este documento y las 90 comprobaciones;
+- `final-tables.json`: las mismas tablas con la agrupación 14 / 6 y las 82 comprobaciones;
 - `scripts/`: los scripts de análisis usados, que sólo leen los JSON;
 - `run-info.txt`, `run.log` y `time.txt`: commit, hardware, versiones, hashes, salida y tiempos.
 
