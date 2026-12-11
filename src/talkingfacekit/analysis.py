@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from talkingfacekit.active_speaker import ActiveSpeakerResult, CandidatePolicy
 from talkingfacekit.synchronization import SynchronizationPolicy, SynchronizationResult
@@ -17,6 +17,7 @@ from talkingfacekit.video import VideoSource
 from talkingfacekit.visual import VisualPolicy, VisualRegion, VisualResult, VisualStatus
 
 if TYPE_CHECKING:
+    from talkingfacekit.dataset import FlameExtractor
     from talkingfacekit.sequence import TalkingFaceSequence
 
 
@@ -156,6 +157,8 @@ class VideoAnalysisResult:
         Optional later-stage results. Raw upstream evidence is never modified.
     timings
         Recorded wall times. No decoding or inference is performed when querying results.
+    config
+        Effective analysis settings, when the result was produced by the analysis runner.
 
     Notes
     -----
@@ -171,6 +174,7 @@ class VideoAnalysisResult:
     synchronization: SynchronizationResult | None = None
     visual_filter: VisualResult | None = None
     timings: AnalysisTimings = field(default_factory=lambda: AnalysisTimings(0.0))
+    config: AnalysisConfig | None = None
 
     def __post_init__(self) -> None:
         """Validate the requested interval and synchronization coverage."""
@@ -225,6 +229,55 @@ class VideoAnalysisResult:
     def selected_segments(self) -> tuple[TalkingFaceSegment, ...]:
         """Segments retained by every enabled stage, on the original media timeline."""
         return tuple(item for item in self.segments if item.status == "candidate")
+
+    def export_dataset(
+        self,
+        output_dir: str | Path,
+        *,
+        extractor: Literal["smirk"] | FlameExtractor = "smirk",
+        min_flame_coverage: float | None = None,
+        device: Literal["cpu", "cuda", "mps"] | None = None,
+        config_file: str | Path | None = None,
+        offline: bool = False,
+        overwrite: bool = False,
+    ) -> Path:
+        """Export selected clips and aligned FLAME parameters without repeating analysis.
+
+        Parameters
+        ----------
+        output_dir
+            Dataset directory, created or replaced when publication succeeds.
+        extractor
+            Default SMIRK encoder or a custom interval-to-FLAME callable.
+        min_flame_coverage
+            Minimum fraction of valid parameter rows in [0, 1]. A pair needs at least one
+            estimate even with the default threshold of zero.
+        device
+            Device for the default extractor. Defaults to CPU.
+        config_file
+            Optional TOML preset. Explicit keyword values take precedence.
+        offline
+            Resolve the default extractor only from verified local or cached assets.
+        overwrite
+            Allow replacement of a previous dataset created by this method.
+
+        Returns
+        -------
+        pathlib.Path
+            Published JSON Lines manifest of usable pairs. Failures are in dataset_info.json.
+        """
+        from talkingfacekit.dataset import export_analysis_dataset
+
+        return export_analysis_dataset(
+            self,
+            output_dir,
+            extractor=extractor,
+            min_flame_coverage=min_flame_coverage,
+            device=device,
+            config_file=config_file,
+            offline=offline,
+            overwrite=overwrite,
+        )
 
     def save(self, output_path: str | Path, *, overwrite: bool = False) -> Path:
         """Persist evidence, selection, source hash and provenance as versioned JSON.

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
+    from talkingfacekit.dataset import FlameExtractor
     from talkingfacekit.evaluation import EvaluationCaseResult, EvaluationResult
 
 from talkingfacekit.analysis import AnalysisConfig, TalkingFaceSegment, VideoAnalysisResult
@@ -138,6 +139,49 @@ class CollectionAnalysisResult:
         """Retained segments across sources; every segment identifies its own source."""
         return tuple(segment for result in self.results for segment in result.selected_segments)
 
+    def export_dataset(
+        self,
+        output_dir: str | Path,
+        *,
+        extractor: Literal["smirk"] | FlameExtractor = "smirk",
+        min_flame_coverage: float | None = None,
+        device: Literal["cpu", "cuda", "mps"] | None = None,
+        config_file: str | Path | None = None,
+        offline: bool = False,
+        overwrite: bool = False,
+    ) -> Path:
+        """Export selected clips across the collection with the same contract as a single video.
+
+        Parameters
+        ----------
+        output_dir
+            Dataset directory, created or replaced when publication succeeds.
+        extractor
+            Default SMIRK encoder or a custom interval-to-FLAME callable.
+        min_flame_coverage
+            Minimum valid parameter fraction in [0, 1], with at least one estimated row.
+        device, config_file, offline, overwrite
+            Default extractor device, optional TOML preset, offline model resolution and
+            permission to replace a previous dataset, respectively.
+
+        Returns
+        -------
+        pathlib.Path
+            Published JSON Lines manifest. Analysis and export failures are in dataset_info.json.
+        """
+        from talkingfacekit.dataset import export_analysis_dataset
+
+        return export_analysis_dataset(
+            self,
+            output_dir,
+            extractor=extractor,
+            min_flame_coverage=min_flame_coverage,
+            device=device,
+            config_file=config_file,
+            offline=offline,
+            overwrite=overwrite,
+        )
+
     def save(self, output_path: str | Path, *, overwrite: bool = False) -> Path:
         """Save a JSON summary of source outcomes and selected intervals.
 
@@ -234,6 +278,11 @@ class TalkingFaceCollection:
         self,
         config: AnalysisConfig | None = None,
         *,
+        min_duration_seconds: float | None = None,
+        min_face_coverage: float | None = None,
+        visual_filter: bool | None = None,
+        check_sync: bool | None = None,
+        config_file: str | Path | None = None,
         output_dir: str | Path | None = None,
         on_error: ErrorPolicy = "continue",
         on_progress: Callable[[CollectionProgress], None] | None = None,
@@ -245,6 +294,13 @@ class TalkingFaceCollection:
         ----------
         config
             Shared stage configuration, or structural-only defaults.
+        min_duration_seconds, min_face_coverage
+            Minimum retained interval length in seconds and detected face fraction in [0, 1].
+        visual_filter, check_sync
+            Enable or disable visual checks or SyncNet. SyncNet uses the verified default when
+            enabled without a local path.
+        config_file
+            Optional TOML preset in place of ``config``. Explicit keyword options take precedence.
         output_dir
             Optional directory for one full JSON per success and ``collection.json``. The summary
             is updated atomically after each outcome; completed files survive a later failure.
@@ -266,10 +322,18 @@ class TalkingFaceCollection:
             Ordered results and failures. An empty collection runs no models.
         """
         from talkingfacekit.processing import analyze_collection
+        from talkingfacekit.settings import resolve_analysis_config
 
         return analyze_collection(
             self,
-            config,
+            resolve_analysis_config(
+                config,
+                config_file=config_file,
+                min_duration_seconds=min_duration_seconds,
+                min_face_coverage=min_face_coverage,
+                visual_filter=visual_filter,
+                check_sync=check_sync if self else None,
+            ),
             output_dir=output_dir,
             on_error=on_error,
             on_progress=on_progress,

@@ -25,7 +25,7 @@ from talkingfacekit import (
     VideoSource,
     VisualPolicy,
 )
-from talkingfacekit.integrations import deeptalk, syncnet
+from talkingfacekit.integrations import deeptalk, model_assets, syncnet
 from talkingfacekit.synchronization import decide_synchronization
 
 FIXTURE = Path(__file__).parent / "fixtures" / "example1.webm"
@@ -119,6 +119,28 @@ def test_python_visual_selection_preserves_source_time(monkeypatch: pytest.Monke
     assert any("head_yaw_exceeded" in item.reason_codes for item in result.segments)
 
 
+def test_analysis_keywords_override_toml_policy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(deeptalk, "analyze_sequence", lambda *args, **kwargs: evidence())
+    preset = tmp_path / "selection.toml"
+    preset.write_text(
+        "[candidate_policy]\nminimum_duration_seconds = 4\nminimum_face_coverage = 0.99\n"
+        "[analysis]\nvisual_filter = true\n"
+        "[visual_policy]\nmaximum_absolute_yaw_degrees = 60\n",
+        encoding="utf-8",
+    )
+    result = sequence().analyze(config_file=preset, min_duration_seconds=2.5)
+    assert result.config is not None and result.config.visual_policy is not None
+    assert result.config.candidate_policy.minimum_duration_seconds == 2.5
+    assert result.config.candidate_policy.minimum_face_coverage == 0.99
+    assert result.config.visual_policy.maximum_absolute_yaw_degrees == 60
+    assert result.visual_filter is not None
+    assert sequence().analyze(config_file=preset, visual_filter=False).visual_filter is None
+    with pytest.raises(ValueError, match="min_duration_seconds"):
+        sequence().analyze(min_duration_seconds=float("nan"))
+
+
 def test_sync_model_is_reused_and_visual_cannot_promote_rejection(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -154,6 +176,16 @@ def test_sync_model_is_reused_and_visual_cannot_promote_rejection(
     assert first.selected_segments == second.selected_segments == ()
     assert first.segments[0].reason_codes == ("audio_video_offset",)
     assert raw.candidate_runs[0].status == "candidate"
+
+    monkeypatch.setattr(
+        model_assets, "require_model", lambda asset: Path(f"cached/{asset.local_path.name}")
+    )
+    assert sequence().analyze(check_sync=True).synchronization is sync
+    assert loads[-1] == Path("cached/syncnet_v2.model")
+    explicit = AnalysisConfig(syncnet_model=Path("explicit.model"))
+    assert sequence().analyze(explicit, check_sync=False).synchronization is None
+    assert len(loads) == 2
+
     with pytest.raises(ValueError, match="cover every structural candidate"):
         VideoAnalysisResult(sequence().source, 10, 18, raw, replace(sync, decisions=()))
 

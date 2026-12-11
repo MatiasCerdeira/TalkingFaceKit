@@ -1,5 +1,6 @@
 import json
 import shutil
+from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
 from typing import cast
@@ -21,7 +22,7 @@ from talkingfacekit import (
 )
 from talkingfacekit.dataset import build_dataset, export_segments
 from talkingfacekit.flame import FlameResult
-from talkingfacekit.integrations import deeptalk
+from talkingfacekit.integrations import deeptalk, model_assets, smirk
 
 _FRAME_RATE = 25
 _SAMPLE_RATE = 16_000
@@ -328,6 +329,109 @@ def selection(*bounds: tuple[float, float]) -> ActiveSpeakerResult:
             for start, end in bounds
         ),
     )
+
+
+def test_analyze_and_export_dataset_reuses_selection(
+    tmp_path: Path, source_video: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[Path] = []
+    monkeypatch.setattr(
+        deeptalk, "analyze_sequence", lambda *args, **kwargs: selection((0.41, 1.21), (1.6, 2.0))
+    )
+    result = TalkingFaceSequence.from_video(source_video).analyze(min_duration_seconds=3)
+    monkeypatch.setattr(
+        deeptalk, "analyze_sequence", lambda *args, **kwargs: pytest.fail("reanalyzed")
+    )
+    checkpoint = tmp_path / "smirk.pt"
+    landmarker = tmp_path / "landmarker.task"
+    landmarker.touch()
+
+    def resolve(asset: model_assets.ModelAsset, **options: object) -> Path:
+        assert options["offline"] is True
+        path = checkpoint if asset == model_assets.SMIRK else landmarker
+        calls.append(path)
+        return path
+
+    class Encoder:
+        def __init__(self, path: Path, *, device: str) -> None:
+            assert path == checkpoint and device == "cpu"
+
+        def extract(self, sequence: TalkingFaceSequence, *, landmarker_model: Path) -> FlameResult:
+            assert landmarker_model == landmarker
+            return fake_flame(sequence)
+
+    monkeypatch.setattr(model_assets, "require_model", resolve)
+    monkeypatch.setattr(smirk, "SmirkEncoder", Encoder)
+    output = tmp_path / "dataset"
+    manifest = result.export_dataset(output, min_flame_coverage=0.95, offline=True)
+    assert calls == [checkpoint, landmarker]
+    assert manifest == output / "manifest.jsonl"
+    (row,) = [json.loads(line) for line in manifest.read_text("utf-8").splitlines()]
+    assert (row["start_seconds"], row["end_seconds"], row["flame_coverage"]) == (0.41, 1.21, 0.95)
+    assert row["checkpoint_sha256"] == "b" * 64
+    clip = output / row["clip"]
+    flame = FlameResult.load(output / row["flame"])
+    np.testing.assert_allclose(
+        clip_timestamps(clip) + row["start_seconds"], flame.timestamps_seconds
+    )
+    with av.open(clip) as container:
+        assert len(container.streams.audio) == 1
+    info = json.loads((output / "dataset_info.json").read_text("utf-8"))
+    assert info["analysis_config"]["candidate_policy"]["minimum_duration_seconds"] == 3
+    assert info["export_config"]["min_flame_coverage"] == 0.95
+    assert info["exported_segments"] == 1
+    assert info["failures"][0]["stage"] == "flame"
+    assert "coverage" in info["failures"][0]["message"]
+    with pytest.raises(FileExistsError):
+        result.export_dataset(output, extractor=fake_flame)
+
+    initial_id = row["sample_id"]
+    preset = tmp_path / "export.toml"
+    preset.write_text("[export]\nmin_flame_coverage = 0.99\n", encoding="utf-8")
+    manifest = result.export_dataset(
+        output,
+        extractor=fake_flame,
+        min_flame_coverage=0.9,
+        config_file=preset,
+        overwrite=True,
+    )
+    rows = [json.loads(line) for line in manifest.read_text("utf-8").splitlines()]
+    assert len(rows) == 2 and rows[0]["sample_id"] == initial_id
+    assert json.loads((output / "dataset_info.json").read_text("utf-8"))["export_config"] == {
+        "device": "cpu",
+        "min_flame_coverage": 0.9,
+    }
+
+
+def test_collection_dataset_excludes_misaligned_results_and_retains_analysis_failures(
+    tmp_path: Path, source_video: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bad = tmp_path / "broken.mp4"
+    bad.write_bytes(b"broken")
+    monkeypatch.setattr(deeptalk, "analyze_sequence", lambda *args, **kwargs: selection((0.4, 1.2)))
+    collection = TalkingFaceCollection.from_videos([bad, source_video]).analyze()
+
+    def misaligned(sequence: TalkingFaceSequence) -> FlameResult:
+        result = fake_flame(sequence)
+        return replace(result, timestamps_seconds=result.timestamps_seconds + 0.01)
+
+    output = tmp_path / "dataset"
+    manifest = collection.export_dataset(output, extractor=misaligned)
+    assert manifest.read_text("utf-8") == ""
+    info = json.loads((output / "dataset_info.json").read_text("utf-8"))
+    assert [failure["stage"] for failure in info["failures"]] == ["analysis", "flame"]
+    assert "timestamp" in info["failures"][-1]["message"]
+    assert not any((output / "samples").iterdir())
+
+
+def test_empty_dataset_does_not_load_models(
+    tmp_path: Path, source_video: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(deeptalk, "analyze_sequence", lambda *args, **kwargs: selection())
+    monkeypatch.setattr(model_assets, "require_model", lambda *args, **kwargs: pytest.fail("model"))
+    analysis = TalkingFaceSequence.from_video(source_video).analyze()
+    manifest = analysis.export_dataset(tmp_path / "dataset")
+    assert manifest.read_text("utf-8") == ""
 
 
 @pytest.fixture

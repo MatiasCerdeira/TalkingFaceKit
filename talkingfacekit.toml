@@ -15,6 +15,10 @@ checkpoint = "models/smirk/SMIRK_em1.pt"
 landmarker = "models/face_landmarker.task"
 device = "cpu"
 
+# Optional defaults for Python result.export_dataset(config_file=...).
+# [export]
+# min_flame_coverage = 0.95
+
 # Advanced policy keys use the same names and units as the Python contracts.
 # [candidate_policy]
 # minimum_duration_seconds = 2.0

@@ -130,6 +130,7 @@ class VideoAnalyzer:
             active_speaker=active_speaker,
             synchronization=synchronization,
             visual_filter=visual,
+            config=self.config,
             timings=AnalysisTimings(
                 active_speaker_seconds=active_speaker_seconds,
                 synchronization_initialization_seconds=(

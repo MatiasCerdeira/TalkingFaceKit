@@ -11,6 +11,7 @@ from tempfile import NamedTemporaryFile
 import av
 import numpy as np
 from av.container import OutputContainer
+from numpy.typing import NDArray
 
 from talkingfacekit.audio import DecodedAudioChunk
 from talkingfacekit.io.audio import _EmptyAudioIntervalError, stream_audio_chunks
@@ -18,6 +19,30 @@ from talkingfacekit.io.video import stream_video_frames
 from talkingfacekit.video import DecodedVideoFrame, VideoSource
 
 _VIDEO_TIME_BASE = Fraction(1, 90_000)
+
+
+def validate_clip_timestamps(
+    clip_path: Path, source_timestamps: NDArray[np.float64], source_offset: float
+) -> None:
+    """Check one decoded MP4 frame per source timestamp, within MP4 edit-list precision."""
+    count = 0
+    try:
+        with av.open(clip_path) as container:
+            for frame in container.decode(video=0):
+                if count >= len(source_timestamps):
+                    raise ValueError("clip has more frames than the FLAME archive")
+                if frame.pts is None or frame.time_base is None:
+                    raise ValueError(f"clip frame {count} has no presentation timestamp")
+                actual = float(frame.pts * frame.time_base) + source_offset
+                # MOV/MP4 edit lists use a movie timescale of 1 ms by default.
+                tolerance = 0.001 + float(frame.time_base) + float(_VIDEO_TIME_BASE)
+                if abs(actual - float(source_timestamps[count])) > tolerance:
+                    raise ValueError(f"clip frame {count} does not match its FLAME timestamp")
+                count += 1
+    except av.FFmpegError as error:
+        raise ValueError(f"Could not verify exported clip {clip_path}: {error}") from error
+    if count != len(source_timestamps):
+        raise ValueError("clip has fewer frames than the FLAME archive")
 
 
 def export_clip(

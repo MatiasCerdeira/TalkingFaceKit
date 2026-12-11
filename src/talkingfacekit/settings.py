@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import tomllib
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Literal, cast
 
@@ -28,6 +28,8 @@ class WorkflowSettings:
         Whether both video workflows discover descendants of an input folder.
     smirk_checkpoint, landmarker_model, device
         Explicit local SMIRK assets and device used only by facial extraction.
+    min_flame_coverage
+        Minimum valid FLAME frame fraction for the dataset export API.
     """
 
     analysis: AnalysisConfig = field(
@@ -39,6 +41,7 @@ class WorkflowSettings:
     smirk_checkpoint: Path = Path("models/smirk/SMIRK_em1.pt")
     landmarker_model: Path = Path("models/face_landmarker.task")
     device: Literal["cpu", "cuda", "mps"] = "cpu"
+    min_flame_coverage: float = 0.0
 
 
 def load_workflow_settings(path: Path | None = None) -> WorkflowSettings:
@@ -75,11 +78,16 @@ def load_workflow_settings(path: Path | None = None) -> WorkflowSettings:
             "visual_policy",
             "synchronization_policy",
             "smirk",
+            "export",
         },
     )
     analysis = _section(document, "analysis", {"visual_filter", "syncnet_model", "recursive"})
     measurement = _section(document, "measurement", {"sample_seconds", "repetitions"})
     smirk = _section(document, "smirk", {"checkpoint", "landmarker", "device"})
+    export = _section(document, "export", {"min_flame_coverage"})
+    min_flame_coverage = _number(export.get("min_flame_coverage", 0.0), "min_flame_coverage")
+    if not 0 <= min_flame_coverage <= 1:
+        raise ValueError("min_flame_coverage must be in [0, 1]")
     visual_enabled = _boolean(analysis.get("visual_filter", True), "visual_filter")
     recursive = _boolean(analysis.get("recursive", False), "recursive")
     sample = _number(measurement.get("sample_seconds", 60), "sample_seconds")
@@ -125,6 +133,58 @@ def load_workflow_settings(path: Path | None = None) -> WorkflowSettings:
         )
         or root / "models/face_landmarker.task",
         device=device,
+        min_flame_coverage=min_flame_coverage,
+    )
+
+
+def resolve_analysis_config(
+    config: AnalysisConfig | None,
+    *,
+    config_file: str | Path | None,
+    min_duration_seconds: float | None,
+    min_face_coverage: float | None,
+    visual_filter: bool | None,
+    check_sync: bool | None,
+) -> AnalysisConfig:
+    """Merge explicitly supplied Python options with existing policies or a TOML preset."""
+    if config is not None and not isinstance(config, AnalysisConfig):
+        raise TypeError("config must be an AnalysisConfig or None")
+    if config_file is not None:
+        if config is not None:
+            raise ValueError("pass either config or config_file")
+        config = load_workflow_settings(Path(config_file)).analysis
+    base = AnalysisConfig() if config is None else config
+    policy = replace(
+        base.candidate_policy,
+        minimum_duration_seconds=(
+            base.candidate_policy.minimum_duration_seconds
+            if min_duration_seconds is None
+            else _number(min_duration_seconds, "min_duration_seconds")
+        ),
+        minimum_face_coverage=(
+            base.candidate_policy.minimum_face_coverage
+            if min_face_coverage is None
+            else _number(min_face_coverage, "min_face_coverage")
+        ),
+    )
+    visual = base.visual_policy
+    if visual_filter is not None:
+        visual = (visual or VisualPolicy()) if _boolean(visual_filter, "visual_filter") else None
+    syncnet = base.syncnet_model
+    sync_policy = base.synchronization_policy
+    if check_sync is not None:
+        if not _boolean(check_sync, "check_sync"):
+            syncnet = None
+            sync_policy = SynchronizationPolicy()
+        elif syncnet is None:
+            from talkingfacekit.integrations.model_assets import SYNCNET, require_model
+
+            syncnet = require_model(SYNCNET)
+    return AnalysisConfig(
+        candidate_policy=policy,
+        visual_policy=visual,
+        syncnet_model=syncnet,
+        synchronization_policy=sync_policy,
     )
 
 

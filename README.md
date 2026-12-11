@@ -23,10 +23,83 @@ cd TalkingFaceKit
 uv sync
 ```
 
-This installs the core tools for reading video metadata, streaming video frames and audio chunks,
-and exporting MP4 clips. Install extras when you need model inference or mesh rendering.
+`uv sync` installs the dependencies for analysis, FLAME export, synchronization and rendering.
+Use `uv sync --no-default-groups` to install only the core package. The Python workflows below
+prepare their model files on first use.
 
 ## Quick start
+
+### Export a dataset from Python
+
+Save this as `export_dataset.py` and run it with `uv run python export_dataset.py`. Replace
+`interview.mp4` with a local video that has audio.
+
+```python
+from talkingfacekit import TalkingFaceSequence
+
+video = TalkingFaceSequence.from_video("interview.mp4")
+analysis = video.analyze()
+manifest = analysis.export_dataset("dataset/interview")
+print(manifest)
+```
+
+`analysis.selected_segments` gives you the selected intervals in source seconds. Call
+`analysis.save("reports/interview.json")` to save the decisions and evidence, or
+`analysis.render_report("reports/interview.html")` to review them against the original video.
+Create the report's parent directory first if you only write HTML.
+
+### Customize selection and export
+
+Pass options to the operation they affect. This example keeps segments of at least three seconds,
+applies the visual filter and exports pairs with at least 95% FLAME coverage.
+
+```python
+analysis = video.analyze(min_duration_seconds=3.0, visual_filter=True)
+manifest = analysis.export_dataset(
+    "dataset/interview-filtered",
+    min_flame_coverage=0.95,
+    device="cpu",
+)
+```
+
+| Operation | Options |
+| --- | --- |
+| `video.clip(start_seconds, end_seconds)` | Restrict processing to a range on the original video's timeline. |
+| `video.analyze(...)` | Set `min_duration_seconds` and `min_face_coverage`. Use `visual_filter=True` to check pose, face size and framing, or `check_sync=True` to check audio–video synchronization. |
+| `analysis.export_dataset(...)` | Set `min_flame_coverage`, choose `device`, or opt in to replacing a previous export with `overwrite=True`. Advanced users can pass a custom `extractor` callable. |
+
+Both coverage thresholds are fractions from 0 to 1. In Python, visual and synchronization
+checks are opt-in. To reuse detailed settings, pass `config_file="talkingfacekit.toml"` to
+either operation. Explicit keyword arguments take precedence. Existing `AnalysisConfig`
+calls continue to work.
+
+### Read the exported dataset
+
+| File | Contents |
+| --- | --- |
+| `manifest.jsonl` | One row per exported pair, with relative paths, source interval and FLAME coverage. `export_dataset()` returns its path. |
+| `dataset_info.json` | Effective settings, model provenance and failures that occurred during analysis or export. |
+| `samples/<id>/clip.mp4` | The selected video interval with its audio. |
+| `samples/<id>/flame.npz` | FLAME parameters per frame, original timestamps and a mask of valid estimates. |
+
+Export checks that the MP4 frames match the NPZ timestamps. Pairs that fail validation or
+fall below the requested coverage are recorded in `dataset_info.json`. Use the
+[FLAME mesh example](examples/flame_mesh.py) to reconstruct a mesh from an exported NPZ.
+
+### Where models are stored
+
+DeepTalk manages its own weights on first analysis. With the default extractor,
+`export_dataset()` reuses verified SMIRK and Face Landmarker files under `models/` in
+the working directory or downloads them to the per-user cache. `check_sync=True` uses
+the same mechanism for SyncNet. An empty selection produces an empty manifest without
+loading SMIRK.
+
+The cache is `~/.cache/talkingfacekit/` on macOS and Linux, or
+`%LOCALAPPDATA%\talkingfacekit\` on Windows. If `XDG_CACHE_HOME` is set, its
+`talkingfacekit/` subdirectory takes precedence. Set `TALKINGFACEKIT_MODEL_CACHE` to use
+a specific directory. Set `TALKINGFACEKIT_OFFLINE=1` to require local or cached copies
+of these models, or pass `offline=True` for offline export alone.
+`DEEPTALK_ASD_OFFLINE=1` controls DeepTalk's downloads separately.
 
 ### Analyze a video from the command line
 
@@ -34,13 +107,8 @@ From the repository root, replace `interview.mp4` with the path to a local video
 speech. The same command also accepts a folder of videos.
 
 ```bash
-uv sync --extra active-speaker-deeptalk --extra rendering
 uv run talkingfacekit analizar interview.mp4 --salida reports/interview
 ```
-
-The experimental DeepTalk-ASD backend downloads missing model files on first use. Once the models
-are cached, set `DEEPTALK_ASD_OFFLINE=1` to disable model downloads. To prepare the cache ahead of
-time, run `uv run python -m deeptalk_asd download-models` after installing the extra.
 
 Open the diagnostic HTML under `reports/interview/videos/` to review face tracks, speech intervals,
 and decisions alongside the video. The same folder contains the JSON evidence. Open
@@ -54,14 +122,14 @@ For explicit output filenames or a shorter interval, see
 
 ### Analyze and export clips from Python
 
-With the same extra installed, save this example as `analyze.py` and run `uv run python analyze.py`.
+Save this example as `analyze.py` and run `uv run python analyze.py`.
 It prints the source timestamps of each selected segment and writes one MP4 per segment.
 
 ```python
-from talkingfacekit import AnalysisConfig, TalkingFaceSequence, VisualPolicy
+from talkingfacekit import TalkingFaceSequence
 
 sequence = TalkingFaceSequence.from_video("interview.mp4")
-result = sequence.analyze(AnalysisConfig(visual_policy=VisualPolicy()))
+result = sequence.analyze(visual_filter=True)
 
 for index, segment in enumerate(result.selected_segments, start=1):
     print(segment.start_seconds, segment.end_seconds, segment.reason_codes)
@@ -76,13 +144,14 @@ met every enabled criterion. Use `result.segments` to inspect decisions on asses
 ## Analyze a folder
 
 ```python
-from talkingfacekit import AnalysisConfig, TalkingFaceCollection, VisualPolicy
+from talkingfacekit import TalkingFaceCollection
 
 collection = TalkingFaceCollection.from_folder("videos", recursive=True)
 batch = collection.analyze(
-    AnalysisConfig(visual_policy=VisualPolicy()),
+    visual_filter=True,
     output_dir="reports/batch",
 )
+manifest = batch.export_dataset("dataset/batch")
 
 for failure in batch.failures:
     print(failure.path, failure.message)
@@ -109,23 +178,21 @@ See the [measurement guide](docs/performance.md) and the [benchmark guide](bench
 
 ## Optional features
 
-Install an extra with `uv sync --extra NAME`. Repeat `--extra` in the same command to combine
-features.
+The checkout installs the pipeline extras by default. For other installations, select the
+extras that the workflow needs.
 
 | Feature | Extra | Model files |
 | --- | --- | --- |
 | Active-speaker analysis and visual filtering | `active-speaker-deeptalk` | Managed by DeepTalk-ASD |
-| Audio–video synchronization checks | `synchronization-syncnet` | [SyncNet-v2 checkpoint](https://www.robots.ox.ac.uk/~vgg/software/lipsync/data/syncnet_v2.model) |
+| Audio–video synchronization checks | `synchronization-syncnet` | [SyncNet-v2 checkpoint](https://www.robots.ox.ac.uk/~vgg/software/lipsync/data/syncnet_v2.model), prepared by `check_sync=True` |
 | Facial landmarks and MediaPipe meshes | `tracking-mediapipe` | [MediaPipe Face Landmarker](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task) |
-| Per-frame FLAME parameter estimation | `tracking-smirk` | [SMIRK checkpoint](https://github.com/georgeretsi/smirk#installation) and MediaPipe Face Landmarker |
+| Per-frame FLAME parameter estimation | `tracking-smirk` | [SMIRK checkpoint](https://github.com/georgeretsi/smirk#installation) and MediaPipe Face Landmarker, prepared by `export_dataset()` |
 | Metrics charts and interactive meshes | `rendering` | FLAME meshes require the [FLAME2020 generic model](https://flame.is.tue.mpg.de/download.php) and, for SMIRK results, [SMIRK eyelid assets](https://github.com/georgeretsi/smirk/tree/main/assets) |
 
-To enable synchronization checks alongside active-speaker analysis, install both extras and pass
-`--syncnet-model models/syncnet_v2.model` to `analyze-video`, or set
-`AnalysisConfig(syncnet_model=Path("models/syncnet_v2.model"))` in Python with `Path` from
-`pathlib`. For `analizar`, set `analysis.syncnet_model` in the TOML configuration and keep the
-`rendering` extra installed. The default tolerance is ±80 ms around an expected offset of +80 ms.
-This affects selection only. Exported clips retain the source audio timing.
+Use `video.analyze(check_sync=True)` in Python. To supply an explicit checkpoint, set
+`analysis.syncnet_model` in the TOML configuration or pass `--syncnet-model` to
+`avanzado analyze-video`. The default tolerance is ±80 ms around an expected offset of +80 ms.
+Exported clips retain the source audio timing.
 [Synchronization benchmark](docs/research/benchmark_final.md).
 
 For standalone landmark extraction, see `uv run talkingfacekit avanzado extract-landmarks --help`.
@@ -133,14 +200,13 @@ For standalone landmark extraction, see `uv run talkingfacekit avanzado extract-
 The selection and FLAME estimation workflows are experimental. Review the selected intervals and
 check frame-level estimation coverage before using the outputs for training.
 
-## Export clips with FLAME parameters
+## Existing FLAME tools and explicit model paths
 
-Install both extras and place the SMIRK checkpoint at `models/smirk/SMIRK_em1.pt` and the Face
-Landmarker model at `models/face_landmarker.task`. The example accepts custom paths through
-`--checkpoint` and `--landmarker`.
+The lower-level single-video example accepts local model assets. Place the SMIRK checkpoint
+at `models/smirk/SMIRK_em1.pt` and the Face Landmarker model at `models/face_landmarker.task`,
+or pass their paths through `--checkpoint` and `--landmarker`.
 
 ```bash
-uv sync --extra active-speaker-deeptalk --extra tracking-smirk
 uv run python examples/build_dataset.py interview.mp4 dataset/interview
 ```
 

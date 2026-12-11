@@ -1632,6 +1632,9 @@ dev = [
     { name = "pytest" },
     { name = "ruff" },
 ]
+pipeline = [
+    { name = "talkingfacekit", extra = ["active-speaker-deeptalk", "rendering", "synchronization-syncnet", "tracking-smirk"] },
+]
 
 [package.metadata]
 requires-dist = [
@@ -1659,6 +1662,7 @@ dev = [
     { name = "pytest", specifier = ">=9.1.1" },
     { name = "ruff", specifier = ">=0.16.2" },
 ]
+pipeline = [{ name = "talkingfacekit", extras = ["active-speaker-deeptalk", "rendering", "synchronization-syncnet", "tracking-smirk"] }]
 
 [[package]]
 name = "termcolor"

@@ -42,11 +42,17 @@ requires = ["uv_build>=0.11.8,<0.12.0"]
 build-backend = "uv_build"
 
 [dependency-groups]
+pipeline = [
+    "talkingfacekit[active-speaker-deeptalk,rendering,synchronization-syncnet,tracking-smirk]",
+]
 dev = [
     "mypy>=2.3.0",
     "pytest>=9.1.1",
     "ruff>=0.16.2",
 ]
+
+[tool.uv]
+default-groups = ["dev", "pipeline"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -2,15 +2,27 @@
 
 from __future__ import annotations
 
+import json
+import math
+import shutil
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from hashlib import sha256
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Literal
+from uuid import uuid4
 
-from talkingfacekit.analysis import AnalysisConfig, TalkingFaceSegment
-from talkingfacekit.collection import AnalysisFailure, CollectionProgress, TalkingFaceCollection
+from talkingfacekit.analysis import AnalysisConfig, TalkingFaceSegment, VideoAnalysisResult
+from talkingfacekit.collection import (
+    AnalysisFailure,
+    CollectionAnalysisResult,
+    CollectionProgress,
+    TalkingFaceCollection,
+)
 from talkingfacekit.flame import FlameResult
 from talkingfacekit.sequence import TalkingFaceSequence
+from talkingfacekit.settings import WorkflowSettings, load_workflow_settings
 
 FlameExtractor = Callable[[TalkingFaceSequence], FlameResult]
 """Estimate facial parameters for a source-timeline sequence, e.g. ``SmirkEncoder.extract``."""
@@ -22,6 +34,9 @@ FLAME_NAME = "flame.npz"
 METADATA_NAME = "segment.json"
 DATASET_NAME = "dataset.json"
 ANALYSIS_DIR = "analysis"
+MANIFEST_NAME = "manifest.jsonl"
+DATASET_INFO_NAME = "dataset_info.json"
+_DATASET_KIND = "talkingfacekit.flame_dataset"
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +106,269 @@ class DatasetVideo:
     analysis_path: Path | None
     error: AnalysisFailure | None
     segments: tuple[SegmentExport, ...]
+
+
+def export_analysis_dataset(
+    analysis: VideoAnalysisResult | CollectionAnalysisResult,
+    output_dir: str | Path,
+    *,
+    extractor: Literal["smirk"] | FlameExtractor = "smirk",
+    min_flame_coverage: float | None = None,
+    device: Literal["cpu", "cuda", "mps"] | None = None,
+    config_file: str | Path | None = None,
+    offline: bool = False,
+    overwrite: bool = False,
+) -> Path:
+    """Publish usable clip/FLAME pairs from a completed analysis.
+
+    Parameters
+    ----------
+    analysis
+        Saved-in-memory selection for one or multiple sources.
+    output_dir
+        Dataset directory. Relative manifest paths are resolved against this directory.
+    extractor
+        Default SMIRK encoder or custom callable returning one FLAME result per source interval.
+    min_flame_coverage
+        Required valid frame fraction in [0, 1]. At least one frame must be estimated.
+    device, config_file, offline, overwrite
+        Default extractor device, optional TOML preset, offline model resolution and permission
+        to replace a prior dataset, respectively.
+
+    Returns
+    -------
+    pathlib.Path
+        Published manifest. The accompanying dataset_info.json records options and failures.
+
+    Raises
+    ------
+    OSError, ValueError
+        If setup fails, options are invalid or the destination conflicts with an existing export.
+        Individual segment failures are recorded while the remaining segments are processed.
+    """
+    preset = None if config_file is None else Path(config_file)
+    settings = WorkflowSettings() if preset is None else load_workflow_settings(preset)
+    coverage = settings.min_flame_coverage if min_flame_coverage is None else min_flame_coverage
+    if isinstance(coverage, bool) or not math.isfinite(coverage) or not 0 <= coverage <= 1:
+        raise ValueError("min_flame_coverage must be in [0, 1]")
+    resolved_device = settings.device if device is None else device
+    if resolved_device not in {"cpu", "cuda", "mps"}:
+        raise ValueError("device must be cpu, cuda or mps")
+    if extractor != "smirk" and not callable(extractor):
+        raise ValueError("extractor must be 'smirk' or an interval-to-FLAME callable")
+
+    root = Path(output_dir).expanduser().absolute()
+    root.parent.mkdir(parents=True, exist_ok=True)
+    lock = root.with_name(f".{root.name}.export.lock")
+    with lock.open("x"):
+        pass
+    try:
+        _check_destination(root, overwrite=overwrite)
+        segments = analysis.selected_segments
+        rows: list[dict[str, object]] = []
+        failures: list[dict[str, object]] = (
+            [
+                {
+                    "source": str(item.path),
+                    "stage": "analysis",
+                    "type": item.error_type,
+                    "message": item.message,
+                }
+                for item in analysis.failures
+            ]
+            if isinstance(analysis, CollectionAnalysisResult)
+            else []
+        )
+        with TemporaryDirectory(prefix=f".{root.name}.export-", dir=root.parent) as temporary:
+            staging = Path(temporary) / "dataset"
+            (staging / "samples").mkdir(parents=True)
+            if segments:
+                estimate = (
+                    _smirk_extractor(settings, preset, device=resolved_device, offline=offline)
+                    if extractor == "smirk"
+                    else extractor
+                )
+                for segment in segments:
+                    _add_sample(staging, segment, estimate, coverage, rows, failures)
+            _write_dataset(staging, analysis, rows, failures, coverage, resolved_device)
+            _check_destination(root, overwrite=overwrite)
+            _publish_dataset(staging, root)
+    finally:
+        lock.unlink()
+    return root / MANIFEST_NAME
+
+
+def _smirk_extractor(
+    settings: WorkflowSettings,
+    preset: Path | None,
+    *,
+    device: Literal["cpu", "cuda", "mps"],
+    offline: bool,
+) -> FlameExtractor:
+    from talkingfacekit.integrations.model_assets import FACE_LANDMARKER, SMIRK, require_model
+    from talkingfacekit.integrations.smirk import SmirkEncoder
+
+    root = Path.cwd() if preset is None else preset.expanduser().resolve().parent
+    checkpoint = settings.smirk_checkpoint
+    landmarker = settings.landmarker_model
+    if checkpoint.resolve() == root / SMIRK.local_path:
+        checkpoint = require_model(SMIRK, offline=offline, local_path=checkpoint)
+    if landmarker.resolve() == root / FACE_LANDMARKER.local_path:
+        landmarker = require_model(FACE_LANDMARKER, offline=offline, local_path=landmarker)
+    if not landmarker.is_file():
+        raise FileNotFoundError(f"Face Landmarker is missing: {landmarker}")
+    encoder = SmirkEncoder(checkpoint, device=device)
+
+    def extract(sequence: TalkingFaceSequence) -> FlameResult:
+        return encoder.extract(sequence, landmarker_model=landmarker)
+
+    return extract
+
+
+def _add_sample(
+    staging: Path,
+    segment: TalkingFaceSegment,
+    extract_flame: FlameExtractor,
+    coverage: float,
+    rows: list[dict[str, object]],
+    failures: list[dict[str, object]],
+) -> None:
+    source = str(segment.source.path.resolve())
+    identity = json.dumps([source, segment.start_seconds, segment.end_seconds, segment.face_id])
+    sample_id = sha256(identity.encode()).hexdigest()[:24]
+    relative = Path("samples") / sample_id
+    if (staging / relative).exists():
+        return
+    result, flame = _export_segment(
+        segment,
+        staging / relative,
+        extract_flame,
+        overwrite=False,
+        write_metadata=False,
+        min_flame_coverage=coverage,
+    )
+    if result.error is not None:
+        failures.append(
+            {
+                "sample_id": sample_id,
+                "source": source,
+                "start_seconds": segment.start_seconds,
+                "end_seconds": segment.end_seconds,
+                "stage": result.error.stage,
+                "type": result.error.error_type,
+                "message": result.error.message,
+            }
+        )
+        return
+    assert flame is not None
+    rows.append(
+        {
+            "sample_id": sample_id,
+            "clip": (relative / CLIP_NAME).as_posix(),
+            "flame": (relative / FLAME_NAME).as_posix(),
+            "source": source,
+            "source_sha256": flame.source_sha256,
+            "start_seconds": segment.start_seconds,
+            "end_seconds": segment.end_seconds,
+            "duration_seconds": segment.duration_seconds,
+            "source_time_offset_seconds": segment.start_seconds,
+            "source_width": segment.source.metadata.width,
+            "source_height": segment.source.metadata.height,
+            "face_id": segment.face_id,
+            "reason_codes": segment.reason_codes,
+            "frame_count": flame.frame_count,
+            "estimated_count": flame.estimated_count,
+            "flame_coverage": flame.estimated_count / flame.frame_count,
+            "flame_backend": flame.provenance["backend"],
+            "flame_model_variant": flame.model_variant,
+            "checkpoint_sha256": flame.provenance["checkpoint_sha256"],
+            "landmarker_sha256": flame.provenance.get("landmarker_sha256"),
+        }
+    )
+
+
+def _write_dataset(
+    staging: Path,
+    analysis: VideoAnalysisResult | CollectionAnalysisResult,
+    rows: list[dict[str, object]],
+    failures: list[dict[str, object]],
+    coverage: float,
+    device: str,
+) -> None:
+    from talkingfacekit.io.analysis import _write_json
+
+    results = (analysis,) if isinstance(analysis, VideoAnalysisResult) else analysis.results
+    config = results[0].config if results else None
+    configuration = None
+    if config is not None:
+        configuration = asdict(config)
+        if config.syncnet_model is not None:
+            configuration["syncnet_model"] = str(config.syncnet_model)
+    models = {
+        (
+            row["flame_backend"],
+            row["flame_model_variant"],
+            row["checkpoint_sha256"],
+            row["landmarker_sha256"],
+        )
+        for row in rows
+    }
+    with (staging / MANIFEST_NAME).open("w", encoding="utf-8", newline="\n") as stream:
+        for row in rows:
+            stream.write(json.dumps(row, allow_nan=False) + "\n")
+    _write_json(
+        {
+            "kind": _DATASET_KIND,
+            "schema_version": 1,
+            "manifest": MANIFEST_NAME,
+            "exported_segments": len(rows),
+            "models": [
+                {
+                    "backend": backend,
+                    "variant": variant,
+                    "checkpoint_sha256": checkpoint,
+                    "landmarker_sha256": landmarker,
+                }
+                for backend, variant, checkpoint, landmarker in sorted(models, key=str)
+            ],
+            "failures": failures,
+            "analysis_config": configuration,
+            "export_config": {"min_flame_coverage": coverage, "device": device},
+        },
+        staging / DATASET_INFO_NAME,
+        overwrite=False,
+    )
+
+
+def _check_destination(root: Path, *, overwrite: bool) -> None:
+    if root.is_symlink():
+        raise ValueError(f"dataset destination must not be a symbolic link: {root}")
+    if not root.exists():
+        return
+    if not root.is_dir():
+        raise NotADirectoryError(root)
+    entries = {path.name for path in root.iterdir()}
+    if not entries:
+        return
+    if not overwrite or entries != {"samples", MANIFEST_NAME, DATASET_INFO_NAME}:
+        raise FileExistsError(f"dataset output already exists: {root}")
+    info = json.loads((root / DATASET_INFO_NAME).read_text(encoding="utf-8"))
+    if not isinstance(info, dict) or info.get("kind") != _DATASET_KIND:
+        raise FileExistsError(f"refusing to replace an unrecognized dataset: {root}")
+
+
+def _publish_dataset(staging: Path, root: Path) -> None:
+    if not root.exists():
+        staging.rename(root)
+        return
+    backup = root.with_name(f".{root.name}.previous-{uuid4().hex}")
+    root.rename(backup)
+    try:
+        staging.rename(root)
+    except BaseException:
+        backup.rename(root)
+        raise
+    shutil.rmtree(backup, ignore_errors=True)
 
 
 def build_dataset(
@@ -253,10 +531,11 @@ def export_segments(
                 raise IsADirectoryError(f"segment output is a directory: {path}")
             if path.exists() and not overwrite:
                 raise FileExistsError(f"segment output already exists: {path}")
-    return tuple(
-        _export_segment(segment, directory, extract_flame, overwrite=overwrite)
-        for segment, directory in zip(items, directories, strict=True)
-    )
+    exports: list[SegmentExport] = []
+    for segment, directory in zip(items, directories, strict=True):
+        result, _ = _export_segment(segment, directory, extract_flame, overwrite=overwrite)
+        exports.append(result)
+    return tuple(exports)
 
 
 def _export_segment(
@@ -265,7 +544,9 @@ def _export_segment(
     extract_flame: FlameExtractor,
     *,
     overwrite: bool,
-) -> SegmentExport:
+    write_metadata: bool = True,
+    min_flame_coverage: float | None = None,
+) -> tuple[SegmentExport, FlameResult | None]:
     """Write one segment completely, or leave none of its named outputs behind.
 
     Without ``overwrite`` the caller guarantees that no named output existed, so cleanup only
@@ -284,16 +565,28 @@ def _export_segment(
         stage = "flame"
         flame = extract_flame(sequence)
         _validate_flame(flame, segment)
+        if min_flame_coverage is not None:
+            from talkingfacekit.io.clip import validate_clip_timestamps
+
+            coverage = flame.estimated_count / flame.frame_count if flame.frame_count else 0.0
+            if not flame.estimated_count or coverage < min_flame_coverage:
+                raise ValueError(
+                    f"FLAME coverage {coverage:.1%} does not meet the export threshold "
+                    f"({min_flame_coverage:.1%}, at least one estimated frame required)"
+                )
+            validate_clip_timestamps(clip_path, flame.timestamps_seconds, segment.start_seconds)
         flame_path = flame.save(directory / FLAME_NAME, overwrite=overwrite)
-        stage = "metadata"
-        metadata_path = save_segment_metadata(
-            segment,
-            flame,
-            directory / METADATA_NAME,
-            clip_name=CLIP_NAME,
-            flame_name=FLAME_NAME,
-            overwrite=overwrite,
-        )
+        metadata_path = None
+        if write_metadata:
+            stage = "metadata"
+            metadata_path = save_segment_metadata(
+                segment,
+                flame,
+                directory / METADATA_NAME,
+                clip_name=CLIP_NAME,
+                flame_name=FLAME_NAME,
+                overwrite=overwrite,
+            )
     except BaseException as error:
         for name in (METADATA_NAME, FLAME_NAME, CLIP_NAME):
             (directory / name).unlink(missing_ok=True)
@@ -301,10 +594,13 @@ def _export_segment(
             directory.rmdir()
         if not isinstance(error, Exception):
             raise
-        return SegmentExport(
-            segment, directory, error=SegmentFailure(stage, type(error).__name__, str(error))
+        return (
+            SegmentExport(
+                segment, directory, error=SegmentFailure(stage, type(error).__name__, str(error))
+            ),
+            None,
         )
-    return SegmentExport(segment, directory, clip_path, flame_path, metadata_path)
+    return SegmentExport(segment, directory, clip_path, flame_path, metadata_path), flame
 
 
 def _validate_flame(flame: object, segment: TalkingFaceSegment) -> None:

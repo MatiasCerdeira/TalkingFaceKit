@@ -318,6 +318,13 @@ non-speech/no-face/ambiguous regions remain in the raw structural evidence. Sele
 identify their source and can become lightweight sequences without copying media or attached
 results. Model execution never mutates the input sequence.
 
+The sequence and collection entry points accept keyword options for minimum duration, face
+coverage, visual filtering and synchronization. They resolve those options into the existing
+typed policies. An explicitly passed TOML file can supply more detailed defaults and direct
+keywords take precedence. The runner records the effective configuration on its result. The
+checkout installs its existing inference extras through a default uv group while the published
+core dependencies and opt-in extras retain their original definitions.
+
 `processing.py` is the application boundary. `VideoAnalyzer` coordinates DeepTalk, synchronization,
 then visual selection with one configuration. `TalkingFaceSequence.analyze` delegates here.
 `analyze-video` and `evaluate-benchmark` use the same runner and do not own selection logic.
@@ -616,6 +623,21 @@ interruption keeps every completed video. `dataset.json` is rewritten atomically
 and is the authoritative index of the run, with paths relative to the dataset root. Video
 directories reuse the collection's `NNNN-stem` naming. Conflicts with an earlier run fail before
 any model runs unless overwrite is explicit; overwritten runs leave unlisted stale files in place.
+
+Both analysis result types offer `export_dataset` for a selection already computed in Python.
+They share the segment writer with the existing APIs. The default SMIRK estimator is constructed
+once per export, only if there are selected segments. The integration validates the expected
+size and SHA-256 of the pinned upstream asset before using it or publishing a download to the
+per-user cache. Verified checkout assets can be reused and explicit local paths and custom
+extractors remain available. No model binaries are bundled with the package.
+
+The dataset manifest has one JSON object per usable MP4/NPZ pair, with paths relative to the
+dataset root, source identity and interval, FLAME provenance and frame availability. The writer
+checks the exported MP4 frame timestamps against the archive on the source timeline, accounting
+for MP4 timestamp precision. A coverage rule applies after analysis and leaves selection
+unchanged. The summary records effective settings and per-source or per-segment failures.
+The manifest and summary are published with the staged sample files from the same filesystem.
+Replacement is explicit and limited to a recognized output directory.
 
 A sequence created by `from_video` starts at zero and has `end_seconds=None`, meaning decode to
 end-of-stream. Reported stream/container duration is informational metadata, not an absolute source

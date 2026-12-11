@@ -147,7 +147,16 @@ class TalkingFaceSequence:
             end_seconds=resolved_end_seconds,
         )
 
-    def analyze(self, config: AnalysisConfig | None = None) -> VideoAnalysisResult:
+    def analyze(
+        self,
+        config: AnalysisConfig | None = None,
+        *,
+        min_duration_seconds: float | None = None,
+        min_face_coverage: float | None = None,
+        visual_filter: bool | None = None,
+        check_sync: bool | None = None,
+        config_file: str | Path | None = None,
+    ) -> VideoAnalysisResult:
         """Analyze this interval and return evidence and selected source-time segments.
 
         Parameters
@@ -156,6 +165,13 @@ class TalkingFaceSequence:
             Structural policy and optional synchronization/visual stages. Omitted configuration
             preserves the experimental structural-only defaults. Model loading and decoding are
             explicit side effects of this call, never of ``from_video`` or ``clip``.
+        min_duration_seconds, min_face_coverage
+            Minimum retained interval length in seconds and detected face fraction in [0, 1].
+        visual_filter, check_sync
+            Enable or disable visual checks or SyncNet. Enabling SyncNet without a local path
+            prepares the default verified checkpoint.
+        config_file
+            Optional TOML preset in place of ``config``. Explicit keyword options take precedence.
 
         Returns
         -------
@@ -164,8 +180,19 @@ class TalkingFaceSequence:
             unchanged, including when decoding or a model raises an exception.
         """
         from talkingfacekit.processing import analyze_sequence
+        from talkingfacekit.settings import resolve_analysis_config
 
-        return analyze_sequence(self, config)
+        return analyze_sequence(
+            self,
+            resolve_analysis_config(
+                config,
+                config_file=config_file,
+                min_duration_seconds=min_duration_seconds,
+                min_face_coverage=min_face_coverage,
+                visual_filter=visual_filter,
+                check_sync=check_sync,
+            ),
+        )
 
     def export_clip(self, output_path: str | Path, *, overwrite: bool = False) -> Path:
         """Decode and re-encode this bounded interval as an MP4 clip.
