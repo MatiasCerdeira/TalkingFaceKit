@@ -27,9 +27,11 @@ class WorkflowSettings:
     recursive
         Whether both video workflows discover descendants of an input folder.
     smirk_checkpoint, landmarker_model, device
-        Explicit local SMIRK assets and device used only by facial extraction.
+        SMIRK asset paths and device used only by facial extraction.
     min_flame_coverage
         Minimum valid FLAME frame fraction for the dataset export API.
+    config_dir
+        Base directory for the default model paths, or the current directory without a preset.
     """
 
     analysis: AnalysisConfig = field(
@@ -42,6 +44,7 @@ class WorkflowSettings:
     landmarker_model: Path = Path("models/face_landmarker.task")
     device: Literal["cpu", "cuda", "mps"] = "cpu"
     min_flame_coverage: float = 0.0
+    config_dir: Path = Path(".")
 
 
 def load_workflow_settings(path: Path | None = None) -> WorkflowSettings:
@@ -134,6 +137,7 @@ def load_workflow_settings(path: Path | None = None) -> WorkflowSettings:
         or root / "models/face_landmarker.task",
         device=device,
         min_flame_coverage=min_flame_coverage,
+        config_dir=root,
     )
 
 

@@ -905,10 +905,14 @@ def _evaluate_score_window(
     end_seconds: float,
 ) -> DeepTalkScoreWindow:
     scores = cast(Mapping[Any, Any], backend.evaluate(start_seconds, end_seconds))
-    copied_scores = {int(face_id): float(score) for face_id, score in scores.items()}
+    valid_scores: dict[int, float] = {}
+    for face_id, value in scores.items():
+        score = float(value)
+        if math.isfinite(score):
+            valid_scores[int(face_id)] = score
 
     return DeepTalkScoreWindow(
         source_start_seconds=source_offset_seconds + start_seconds,
         source_end_seconds=source_offset_seconds + end_seconds,
-        raw_scores=copied_scores,
+        raw_scores=valid_scores,
     )

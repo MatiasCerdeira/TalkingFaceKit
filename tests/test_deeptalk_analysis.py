@@ -210,6 +210,35 @@ def test_keeps_a_final_partial_score_window(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 @pytest.mark.parametrize(
+    ("final_scores", "expected_final_scores"),
+    [({7: float("nan")}, {}), ({7: float("nan"), 8: 2.0}, {8: 2.0})],
+)
+def test_keeps_score_windows_when_backend_scores_are_non_finite(
+    monkeypatch: pytest.MonkeyPatch,
+    final_scores: dict[int, float],
+    expected_final_scores: dict[int, float],
+) -> None:
+    detector = FakeDetector()
+    install_fake_pipeline(
+        monkeypatch,
+        detector,
+        video_events=[(0.0, "face-start"), (1.0, "face-end")],
+        audio_events=[(1.0, "audio"), (1.2, "final-audio")],
+    )
+    monkeypatch.setattr(
+        detector, "evaluate", lambda start, _: {7: 1.75} if start == 0 else final_scores
+    )
+
+    result = deeptalk.analyze_sequence(make_sequence(end_seconds=11.2))
+
+    first, final = result.score_windows
+    assert first.raw_scores == {7: 1.75}
+    assert final.source_start_seconds == pytest.approx(11.0)
+    assert final.source_end_seconds == pytest.approx(11.2)
+    assert final.raw_scores == expected_final_scores
+
+
+@pytest.mark.parametrize(
     ("audio_payload", "expected_status"),
     [("speech-end", "confirmed"), ("speech-open", "incomplete")],
 )

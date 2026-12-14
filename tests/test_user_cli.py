@@ -182,10 +182,15 @@ def test_empty_selection_flame_loads_no_model(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from talkingfacekit.integrations import smirk
+    from talkingfacekit.integrations import model_assets, smirk
 
     monkeypatch.setattr(
         smirk, "SmirkEncoder", lambda *a, **kw: pytest.fail("No model for empty selection")
+    )
+    monkeypatch.setattr(
+        model_assets,
+        "require_model",
+        lambda *a, **kw: pytest.fail("No download for empty selection"),
     )
     video = tmp_path / "video.mp4"
     video.touch()
@@ -225,13 +230,15 @@ def test_evaluate_uses_shared_policy_and_keeps_human_labels_unchanged(
 
 
 @pytest.mark.parametrize("changed_source", [False, True])
+@pytest.mark.parametrize("default_paths", [False, True])
 def test_flame_reuses_encoder_and_verifies_source_before_loading(
     runner: list[AnalysisConfig],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     changed_source: bool,
+    default_paths: bool,
 ) -> None:
-    from talkingfacekit.integrations import smirk
+    from talkingfacekit.integrations import model_assets, smirk
 
     video = tmp_path / "video.mp4"
     video.write_bytes(b"synthetic")
@@ -244,14 +251,27 @@ def test_flame_reuses_encoder_and_verifies_source_before_loading(
         for start, end in ((0, 2), (4, 6))
     ]
     evidence_path.write_text(json.dumps(evidence), encoding="utf-8")
-    for name in ("checkpoint.pt", "landmarker.task"):
-        (tmp_path / name).touch()
+    checkpoint = tmp_path / "checkpoint.pt"
+    landmarker = tmp_path / "landmarker.task"
+    checkpoint.touch()
+    landmarker.touch()
     config = tmp_path / "smirk.toml"
     config.write_text(
-        '[smirk]\ncheckpoint="checkpoint.pt"\nlandmarker="landmarker.task"\n', encoding="utf-8"
+        "[smirk]\n"
+        if default_paths
+        else '[smirk]\ncheckpoint="checkpoint.pt"\nlandmarker="landmarker.task"\n',
+        encoding="utf-8",
     )
+    models = {model_assets.SMIRK: checkpoint, model_assets.FACE_LANDMARKER: landmarker}
+    resolved: list[model_assets.ModelAsset] = []
     loaded: list[Path] = []
     intervals: list[tuple[float, float | None]] = []
+
+    def resolve(asset: model_assets.ModelAsset, *, offline: bool, local_path: Path) -> Path:
+        assert default_paths and not offline
+        assert local_path == tmp_path / asset.local_path and not local_path.exists()
+        resolved.append(asset)
+        return models[asset]
 
     class Result:
         frame_count = 50
@@ -266,9 +286,11 @@ def test_flame_reuses_encoder_and_verifies_source_before_loading(
             loaded.append(checkpoint)
 
         def extract(self, sequence: TalkingFaceSequence, *, landmarker_model: Path) -> Result:
+            assert landmarker_model == landmarker
             intervals.append((sequence.start_seconds, sequence.end_seconds))
             return Result()
 
+    monkeypatch.setattr(model_assets, "require_model", resolve)
     monkeypatch.setattr(smirk, "SmirkEncoder", Encoder)
     if changed_source:
         video.write_bytes(b"changed")
@@ -278,10 +300,11 @@ def test_flame_reuses_encoder_and_verifies_source_before_loading(
         with pytest.raises(SystemExit) as status:
             cli.main(arguments)
         assert status.value.code == 2
-        assert not loaded
+        assert not resolved and not loaded
     else:
         assert cli.main(arguments) == 0
-        assert loaded == [tmp_path / "checkpoint.pt"]
+        assert resolved == (list(models) if default_paths else [])
+        assert loaded == [checkpoint]
         assert intervals == [(0, 2), (4, 6)]
         assert (output / "graficos" / "index.html").is_file()
         saved = json.loads((output / "flame.json").read_text(encoding="utf-8"))

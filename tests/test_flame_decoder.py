@@ -1,4 +1,5 @@
 import pickle
+import runpy
 import subprocess
 import sys
 from collections import OrderedDict
@@ -11,6 +12,7 @@ import numpy as np
 import pytest
 
 from talkingfacekit.flame import FlameResult
+from talkingfacekit.integrations import model_assets
 from talkingfacekit.integrations.flame import FlameDecoder
 from talkingfacekit.metadata import VideoMetadata
 from talkingfacekit.video import VideoSource
@@ -144,6 +146,35 @@ def test_smirk_eyelids_are_added_after_pose_and_require_explicit_assets(tmp_path
     expected = baseline.vertices[0] + [0.04, 0, 0.14]
     np.testing.assert_allclose(mesh.vertices[0], expected, atol=1e-6)
     assert np.all(np.isnan(mesh.vertices[1]))
+
+
+def test_mesh_example_resolves_the_model_and_both_eyelids(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("plotly")
+    result = parameters()
+    eyelids = np.full((3, 2), np.nan, dtype=np.float32)
+    eyelids[result.estimated] = [0.4, 0.7]
+    saved = replace(
+        result,
+        extras={"smirk_eyelids": eyelids},
+        extra_conventions={"smirk_eyelids": "Left/right SMIRK coefficients"},
+    ).save(tmp_path / "parameters.npz")
+    assets = {model_assets.FLAME2020: write_model(tmp_path)}
+    for asset in (model_assets.SMIRK_LEFT_EYELID, model_assets.SMIRK_RIGHT_EYELID):
+        folder = tmp_path / asset.sha256[:16]
+        folder.mkdir()
+        path = folder / asset.local_path.name
+        np.save(path, np.zeros((5, 3)))
+        assets[asset] = path
+    monkeypatch.setattr(model_assets, "require_model", assets.__getitem__)
+    script = Path(__file__).resolve().parents[1] / "examples" / "flame_mesh.py"
+    output = tmp_path / "mesh.html"
+    monkeypatch.setattr(sys, "argv", [str(script), str(saved), "--output", str(output)])
+
+    runpy.run_path(str(script), run_name="__main__")
+
+    assert output.is_file()
 
 
 def test_all_missing_and_different_batch_sizes_remain_source_aligned(tmp_path: Path) -> None:

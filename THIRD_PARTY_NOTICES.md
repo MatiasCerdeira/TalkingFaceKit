@@ -19,8 +19,8 @@ https://doi.org/10.1145/3130800.3130813.
 
 Geometry is numerically compared with the external SMIRK FLAME decoder at the revision above;
 the Max Planck FLAME/LBS source files are not included in this package. The official FLAME2020
-model and SMIRK eyelid deformation files are explicit local assets, not distributed here. Their
-own terms apply independently from this library's source code:
+model and SMIRK eyelid deformation files can be fetched from their upstream providers at runtime.
+Their own terms apply independently from this library's source code:
 https://flame.is.tue.mpg.de/modellicense.html.
 
 ## GNM Head v3.0 geometry

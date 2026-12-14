@@ -32,7 +32,8 @@ class FlameDecoder:
         numeric arrays, raw Chumpy leaf storage and CSC regressors are supported; no legacy
         computation graph is evaluated. Use trusted model files, not arbitrary pickles.
     smirk_eyelids
-        Optional directory containing upstream ``l_eyelid.npy`` and ``r_eyelid.npy``.
+        Optional directory containing upstream ``l_eyelid.npy`` and ``r_eyelid.npy``, or a pair
+        of paths to those files in left, right order.
         Both are required to decode SMIRK results faithfully. They are never silently omitted.
     landmark_embedding
         Optional SMIRK ``landmark_embedding.npy`` (DECA-derived) defining the static 68 iBUG
@@ -57,7 +58,7 @@ class FlameDecoder:
         self,
         model: str | Path,
         *,
-        smirk_eyelids: str | Path | None = None,
+        smirk_eyelids: str | Path | tuple[Path, Path] | None = None,
         landmark_embedding: str | Path | None = None,
     ) -> None:
         model_path = Path(model).expanduser()
@@ -71,10 +72,15 @@ class FlameDecoder:
         }
         self._eyelids: NDArray[np.float32] | None = None
         if smirk_eyelids is not None:
-            directory = Path(smirk_eyelids).expanduser()
+            names = ("l_eyelid", "r_eyelid")
+            paths = (
+                smirk_eyelids
+                if isinstance(smirk_eyelids, tuple)
+                else tuple(Path(smirk_eyelids) / f"{name}.npy" for name in names)
+            )
             values: list[NDArray[np.float32]] = []
-            for name in ("l_eyelid", "r_eyelid"):
-                path = directory / f"{name}.npy"
+            for name, path in zip(names, paths, strict=True):
+                path = path.expanduser()
                 array = np.load(path, allow_pickle=False)
                 if (
                     not isinstance(array, np.ndarray)

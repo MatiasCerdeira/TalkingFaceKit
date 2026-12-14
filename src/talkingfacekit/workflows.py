@@ -118,7 +118,8 @@ def extract_selected_flame(
         Single analysis JSON or a completed everyday run directory. Saved source hashes are
         verified before model loading. Performance-only measurements have no selected evidence.
     directory, settings
-        Fresh output folder and configured local SMIRK checkpoint, Landmarker asset and device.
+        Fresh output folder and extraction settings. Default SMIRK assets are resolved from the
+        checkout or cache and downloaded if needed.
     on_progress
         Optional message after each saved interval. Exceptions propagate.
 
@@ -135,6 +136,7 @@ def extract_selected_flame(
         If sources changed, evidence is missing, assets are unavailable or extraction fails.
         Completed interval archives and their summary remain available after later failures.
     """
+    from talkingfacekit.integrations.model_assets import resolve_smirk_assets
     from talkingfacekit.integrations.smirk import SmirkEncoder
 
     require_metrics_renderer()
@@ -173,11 +175,6 @@ def extract_selected_flame(
     completed: list[dict[str, object]] = []
     try:
         if selections:
-            for asset in (settings.smirk_checkpoint, settings.landmarker_model):
-                if not asset.is_file():
-                    raise FileNotFoundError(
-                        f"Local model is missing: {asset}. Configure its path in talkingfacekit.toml."
-                    )
             verification_started = time.perf_counter()
             for source, digest in hashes.items():
                 with source.open("rb") as stream:
@@ -185,12 +182,18 @@ def extract_selected_flame(
                         raise ValueError(f"Source SHA-256 mismatch: {source}")
             document_out["source_verification_seconds"] = time.perf_counter() - verification_started
             initialization_started = time.perf_counter()
-            encoder = SmirkEncoder(settings.smirk_checkpoint, device=settings.device)
+            checkpoint, landmarker = resolve_smirk_assets(
+                settings.smirk_checkpoint, settings.landmarker_model, config_dir=settings.config_dir
+            )
+            for asset in (checkpoint, landmarker):
+                if not asset.is_file():
+                    raise FileNotFoundError(f"Local model is missing: {asset}")
+            encoder = SmirkEncoder(checkpoint, device=settings.device)
             document_out["initialization_seconds"] = time.perf_counter() - initialization_started
             for index, (source, start, end, face_id) in enumerate(selections, 1):
                 sequence = TalkingFaceSequence.from_video(source).clip(start, end)
                 started = time.perf_counter()
-                result = encoder.extract(sequence, landmarker_model=settings.landmarker_model)
+                result = encoder.extract(sequence, landmarker_model=landmarker)
                 elapsed = time.perf_counter() - started
                 saved = result.save(directory / f"{index:04d}-{source.stem}.npz")
                 completed.append(

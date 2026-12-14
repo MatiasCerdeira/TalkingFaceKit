@@ -190,6 +190,12 @@ pose correctives and linear blend skinning in NumPy. No upstream executable is i
 production, and no FLAME/LBS source files, models or landmark embeddings are bundled.
 Only vertices and triangles are needed; landmark interpolation and camera projection are separate.
 
+The mesh example resolves the local files before constructing the decoder. It reuses the verified
+model cache and downloads the pinned SMIRK eyelid arrays when the input has eyelid coefficients.
+The pinned generic FLAME2020 model is retrieved from the official archive using an interactive
+sign-in only when it is missing. The resolver caches the verified model file and keeps credentials
+in memory during the request.
+
 The official pickle contains a raw Chumpy `Ch.x` coefficient array and a SciPy CSC joint regressor.
 The reader maps those two serialized containers to data-only holders and expands their numerical
 arrays with NumPy. It recognizes a limited set of NumPy pickle constructors and rejects unknown
@@ -626,10 +632,12 @@ any model runs unless overwrite is explicit; overwritten runs leave unlisted sta
 
 Both analysis result types offer `export_dataset` for a selection already computed in Python.
 They share the segment writer with the existing APIs. The default SMIRK estimator is constructed
-once per export, only if there are selected segments. The integration validates the expected
-size and SHA-256 of the pinned upstream asset before using it or publishing a download to the
-per-user cache. Verified checkout assets can be reused and explicit local paths and custom
-extractors remain available. No model binaries are bundled with the package.
+once per export, only if there are selected segments. The `extraer-flame` CLI uses the same asset
+resolver after verifying the saved analysis against the source files. The resolver checks the
+size and SHA-256 of the pinned SMIRK and Face Landmarker files before reusing a verified file or
+publishing a download to the per-user cache. Both workflows accept custom local paths. Dataset
+export also accepts a custom extractor. The package distributes model code and fetches the default
+weights on demand.
 
 The dataset manifest has one JSON object per usable MP4/NPZ pair, with paths relative to the
 dataset root, source identity and interval, FLAME provenance and frame availability. The writer
@@ -744,7 +752,8 @@ can evict earlier samples. After each evaluation, mouth images older than the co
 pruned while a frame exactly on the shared boundary is retained. Results are copied into immutable,
 validated integration-specific face observations, VAD intervals, score windows, provenance, and
 diagnostic issue codes on the original source timeline; no DeepTalk profiles, images, audio frames,
-or embeddings escape. A face observation preserves the bounding box, raw InspireFace head pose in
+or embeddings escape. The adapter omits non-finite face scores while preserving their window and
+the other scores. A face observation preserves the bounding box, raw InspireFace head pose in
 degrees, and raw InspireFace quality score. Those values are diagnostic evidence rather than a
 camera-facing or visual-suitability decision in the adapter; the optional visual stage interprets
 pose and boxes separately. Open-ended sequences report unequal A/V coverage and

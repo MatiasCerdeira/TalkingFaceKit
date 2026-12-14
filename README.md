@@ -24,8 +24,8 @@ uv sync
 ```
 
 `uv sync` installs the dependencies for analysis, FLAME export, synchronization and rendering.
-Use `uv sync --no-default-groups` to install only the core package. The Python workflows below
-prepare their model files on first use.
+Use `uv sync --no-default-groups` to install only the core package. Analysis and FLAME parameter
+extraction prepare their default model files on first use.
 
 ## Quick start
 
@@ -88,11 +88,12 @@ fall below the requested coverage are recorded in `dataset_info.json`. Use the
 
 ### Where models are stored
 
-DeepTalk manages its own weights on first analysis. With the default extractor,
-`export_dataset()` reuses verified SMIRK and Face Landmarker files under `models/` in
-the working directory or downloads them to the per-user cache. `check_sync=True` uses
-the same mechanism for SyncNet. An empty selection produces an empty manifest without
-loading SMIRK.
+DeepTalk manages its own weights on first analysis. With the default model paths,
+`extraer-flame` and `export_dataset()` reuse verified SMIRK and Face Landmarker files under
+`models/` or in the per-user cache. If they are missing, the first extraction downloads them
+to the cache. Both workflows accept custom local paths in the TOML preset and resolve models
+only when the analysis selected at least one interval. `check_sync=True` uses the same cache
+mechanism for SyncNet.
 
 The cache is `~/.cache/talkingfacekit/` on macOS and Linux, or
 `%LOCALAPPDATA%\talkingfacekit\` on Windows. If `XDG_CACHE_HOME` is set, its
@@ -113,7 +114,8 @@ uv run talkingfacekit analizar interview.mp4 --salida reports/interview
 Open the diagnostic HTML under `reports/interview/videos/` to review face tracks, speech intervals,
 and decisions alongside the video. The same folder contains the JSON evidence. Open
 `reports/interview/graficos/index.html` for timing and selection charts. Keep source files at their
-original paths for playback.
+original paths for playback. When DeepTalk returns a non-finite score, the analysis keeps the
+window and treats that face's score as missing.
 
 The checkout's [configuration file](talkingfacekit.toml) enables the visual filter by default.
 Use `--config` to supply a different TOML file. `--salida` takes a new or empty output directory.
@@ -186,7 +188,7 @@ extras that the workflow needs.
 | Active-speaker analysis and visual filtering | `active-speaker-deeptalk` | Managed by DeepTalk-ASD |
 | Audio–video synchronization checks | `synchronization-syncnet` | [SyncNet-v2 checkpoint](https://www.robots.ox.ac.uk/~vgg/software/lipsync/data/syncnet_v2.model), prepared by `check_sync=True` |
 | Facial landmarks and MediaPipe meshes | `tracking-mediapipe` | [MediaPipe Face Landmarker](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task) |
-| Per-frame FLAME parameter estimation | `tracking-smirk` | [SMIRK checkpoint](https://github.com/georgeretsi/smirk#installation) and MediaPipe Face Landmarker, prepared by `export_dataset()` |
+| Per-frame FLAME parameter estimation | `tracking-smirk` | [SMIRK checkpoint](https://github.com/georgeretsi/smirk#installation) and MediaPipe Face Landmarker, prepared by `extraer-flame` or `export_dataset()` |
 | Metrics charts and interactive meshes | `rendering` | FLAME meshes require the [FLAME2020 generic model](https://flame.is.tue.mpg.de/download.php) and, for SMIRK results, [SMIRK eyelid assets](https://github.com/georgeretsi/smirk/tree/main/assets) |
 
 Use `video.analyze(check_sync=True)` in Python. To supply an explicit checkpoint, set
@@ -224,8 +226,19 @@ index. To produce parameter archives and coverage charts from saved analysis, in
 `uv run talkingfacekit extraer-flame reports/interview`. This creates one NPZ per interval and a
 `flame.json` summary. SMIRK estimates one face per frame, so review identity in multi-face footage.
 
-For an interval you choose yourself or to render a saved result, see the
-[SMIRK example](examples/smirk_parameters.py) and the [FLAME mesh example](examples/flame_mesh.py).
+For an interval you choose yourself, see the [SMIRK example](examples/smirk_parameters.py).
+To render a saved result, run the [FLAME mesh example](examples/flame_mesh.py).
+
+```bash
+uv run python examples/flame_mesh.py parameters.npz --output reports/flame.html
+```
+
+On the first render, the script downloads missing FLAME2020 and SMIRK eyelid files into the model
+cache and verifies their hashes. If FLAME2020 is missing, use an interactive terminal such as
+PowerShell on Windows and sign in with an account that has accepted the [FLAME model license](https://flame.is.tue.mpg.de/modellicense.html).
+The script keeps the verified model in the cache and asks for credentials only when it needs to
+download FLAME2020. Use `--model` or `--smirk-eyelids` to supply existing files.
+
 To fit GNM Head v3.0 to the reconstructed FLAME landmarks, see the experimental
 [GNM example](examples/gnm_mesh.py) and its
 [model asset requirements](docs/research/flame_integration.md#extensión-gnm-head-v30-28-de-noviembre-de-2026).

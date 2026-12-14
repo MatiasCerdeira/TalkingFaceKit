@@ -184,7 +184,7 @@ def export_analysis_dataset(
             (staging / "samples").mkdir(parents=True)
             if segments:
                 estimate = (
-                    _smirk_extractor(settings, preset, device=resolved_device, offline=offline)
+                    _smirk_extractor(settings, device=resolved_device, offline=offline)
                     if extractor == "smirk"
                     else extractor
                 )
@@ -200,21 +200,19 @@ def export_analysis_dataset(
 
 def _smirk_extractor(
     settings: WorkflowSettings,
-    preset: Path | None,
     *,
     device: Literal["cpu", "cuda", "mps"],
     offline: bool,
 ) -> FlameExtractor:
-    from talkingfacekit.integrations.model_assets import FACE_LANDMARKER, SMIRK, require_model
+    from talkingfacekit.integrations.model_assets import resolve_smirk_assets
     from talkingfacekit.integrations.smirk import SmirkEncoder
 
-    root = Path.cwd() if preset is None else preset.expanduser().resolve().parent
-    checkpoint = settings.smirk_checkpoint
-    landmarker = settings.landmarker_model
-    if checkpoint.resolve() == root / SMIRK.local_path:
-        checkpoint = require_model(SMIRK, offline=offline, local_path=checkpoint)
-    if landmarker.resolve() == root / FACE_LANDMARKER.local_path:
-        landmarker = require_model(FACE_LANDMARKER, offline=offline, local_path=landmarker)
+    checkpoint, landmarker = resolve_smirk_assets(
+        settings.smirk_checkpoint,
+        settings.landmarker_model,
+        config_dir=settings.config_dir,
+        offline=offline,
+    )
     if not landmarker.is_file():
         raise FileNotFoundError(f"Face Landmarker is missing: {landmarker}")
     encoder = SmirkEncoder(checkpoint, device=device)
