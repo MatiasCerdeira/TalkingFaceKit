@@ -362,7 +362,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
         server = cast(_Server, self.server)
         if self.path == "/":
-            page = (_PROJECT_ROOT / "examples" / "mesh_viewer.html").read_bytes()
+            page = (_PROJECT_ROOT / "visualizador.html").read_bytes()
             defaults = json.dumps(_viewer_defaults(server.analysis)).encode("utf-8")
             body = page.replace(b"__TFK_VIEWER_SERVER__", b"4").replace(
                 b"__TFK_VIEWER_DEFAULTS__", defaults

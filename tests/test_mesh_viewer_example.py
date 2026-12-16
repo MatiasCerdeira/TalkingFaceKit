@@ -336,7 +336,7 @@ def test_viewer_drop_processes_folder_batches() -> None:
     if node is None:
         pytest.skip("Node.js is required for the browser-free directory drop test")
     harness = Path(__file__).with_name("mesh_viewer_drop.cjs")
-    page = harness.parent.parent / "examples" / "mesh_viewer.html"
+    page = harness.parent.parent / "visualizador.html"
     completed = subprocess.run(
         [node, str(harness), str(page)], capture_output=True, text=True, check=False
     )
