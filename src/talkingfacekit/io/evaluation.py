@@ -90,6 +90,7 @@ def _case_document(case: EvaluationCaseResult) -> dict[str, object]:
         "metrics": asdict(case.metrics),
         "metrics_with_boundary_collar": asdict(case.metrics_with_boundary_collar),
         "backend_version": evidence.provenance.backend_version,
+        "asd_window_seconds": evidence.provenance.asd_window_seconds,
         "candidate_policy": asdict(evidence.candidate_policy),
         "issues": list(evidence.issues),
         "synchronization": None

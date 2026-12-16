@@ -143,6 +143,7 @@ def resolve_analysis_config(
     config_file: str | Path | None,
     min_duration_seconds: float | None,
     min_face_coverage: float | None,
+    asd_window_seconds: float | None,
     visual_filter: bool | None,
     check_sync: bool | None,
 ) -> AnalysisConfig:
@@ -154,6 +155,8 @@ def resolve_analysis_config(
             raise ValueError("pass either config or config_file")
         config = load_workflow_settings(Path(config_file)).analysis
     base = AnalysisConfig() if config is None else config
+    if asd_window_seconds is not None:
+        base = replace(base, asd_window_seconds=asd_window_seconds)
     policy = replace(
         base.candidate_policy,
         minimum_duration_seconds=(
@@ -180,7 +183,8 @@ def resolve_analysis_config(
             from talkingfacekit.integrations.model_assets import SYNCNET, require_model
 
             syncnet = require_model(SYNCNET)
-    return AnalysisConfig(
+    return replace(
+        base,
         candidate_policy=policy,
         visual_policy=visual,
         syncnet_model=syncnet,

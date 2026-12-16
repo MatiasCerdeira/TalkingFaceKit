@@ -299,43 +299,35 @@ def test_merges_adjacent_same_face_candidates_and_summarizes_evidence() -> None:
     assert run.bridged_gap_intervals == ()
 
 
-def test_bridges_a_brief_asd_negative_gap_inside_continuous_speech() -> None:
+def test_speech_with_non_positive_asd_splits_candidate_runs() -> None:
     result = make_run_result(
-        observations=tuple(make_face(index / 25, 7) for index in range(75)),
+        observations=tuple(make_face(index / 25, 7) for index in range(125)),
         segments=(
-            make_candidate_segment(0.0, 1.0, raw_score=1.0),
+            make_candidate_segment(0.0, 2.0),
             make_rejected_gap(
-                1.0,
                 2.0,
+                3.0,
                 reason="non_positive_active_speaker_score",
             ),
-            make_candidate_segment(2.0, 3.0, raw_score=2.0),
+            make_candidate_segment(3.0, 5.0),
         ),
     )
 
     runs = build_candidate_runs(result)
 
-    assert len(runs) == 1
-    assert (runs[0].source_start_seconds, runs[0].source_end_seconds) == (0.0, 3.0)
-    assert runs[0].status == "candidate"
-    assert runs[0].bridged_gap_intervals == ((1.0, 2.0),)
-    assert (runs[0].raw_score_min, runs[0].raw_score_mean, runs[0].raw_score_max) == (
-        1.0,
-        1.5,
-        2.0,
-    )
+    assert [(run.source_start_seconds, run.source_end_seconds, run.status) for run in runs] == [
+        (0.0, 2.0, "candidate"),
+        (3.0, 5.0, "candidate"),
+    ]
+    assert all(run.bridged_gap_intervals == () for run in runs)
 
 
-def test_does_not_bridge_the_same_gap_across_a_shot_boundary() -> None:
+def test_does_not_bridge_a_no_speech_gap_across_a_shot_boundary() -> None:
     result = make_run_result(
         observations=tuple(make_face(index / 25, 7) for index in range(75)),
         segments=(
             make_candidate_segment(0.0, 1.0),
-            make_rejected_gap(
-                1.0,
-                2.0,
-                reason="non_positive_active_speaker_score",
-            ),
+            make_rejected_gap(1.0, 2.0, reason="no_speech"),
             make_candidate_segment(2.0, 3.0),
         ),
         shot_boundary_timestamps=(1.5,),
@@ -439,11 +431,7 @@ def test_missing_face_observations_make_a_short_gap_unbridgeable() -> None:
         ),
         segments=(
             make_candidate_segment(0.0, 1.0),
-            make_rejected_gap(
-                1.0,
-                2.0,
-                reason="non_positive_active_speaker_score",
-            ),
+            make_rejected_gap(1.0, 2.0, reason="no_speech"),
             make_candidate_segment(2.0, 3.0),
         ),
     )

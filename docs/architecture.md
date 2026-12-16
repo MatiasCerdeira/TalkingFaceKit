@@ -240,8 +240,9 @@ archive is read with `allow_pickle=False`; only geometry fields are validated an
 opening is part of the linear expression basis. Native units are meters with +Y up, +Z forward
 and +X toward the subject's left, the same axes as FLAME2020.
 
-`decode` evaluates parameters stored as `FlameResult` extras (`gnm_identity`, `gnm_expression`,
-`gnm_rotations` axis-angle radians, `gnm_translation` meters) into the existing `FaceMeshTrack`,
+`decode` evaluates a standalone `GnmResult` or parameters stored as `FlameResult` extras
+(`gnm_identity`, `gnm_expression`, `gnm_rotations` axis-angle radians, `gnm_translation` meters)
+into the existing `FaceMeshTrack`,
 in bounded batches, with absent rows NaN and the source timeline and mask copied. It refuses
 parameters whose recorded `gnm_model_sha256` differs from the loaded asset. Triangles include
 skin, eyes, teeth and tongue. No camera projection, smoothing or interpolation is applied, no GNM
@@ -269,8 +270,10 @@ rotations, translation and the per-frame landmark RMSE in meters (agreement with
 accuracy), NaN on absent rows, with their conventions and `gnm_*` provenance (asset hashes,
 reference revision, fit settings and target landmark topology). Core FLAME fields and existing
 extras are unchanged; the existing NPZ schema saves and reloads them without new persistence
-code. Extras normally hold backend output; these are a documented derived fit and never alter
-the FLAME estimate. Fitting refuses a result that already contains GNM parameters.
+code. The dataset exporter can also write a standalone `gnm.npz` with just the fitted GNM arrays,
+source identity, timeline, mask and provenance. It reloads as `GnmResult` and needs only the
+matching GNM model for subsequent decoding. Fitting refuses a result that already contains GNM
+parameters.
 
 ### Source-video and mesh comparison
 
@@ -319,11 +322,11 @@ identify their source and can become lightweight sequences without copying media
 results. Model execution never mutates the input sequence.
 
 The sequence and collection entry points accept keyword options for minimum duration, face
-coverage, visual filtering and synchronization. They resolve those options into the existing
-typed policies. An explicitly passed TOML file can supply more detailed defaults and direct
-keywords take precedence. The runner records the effective configuration on its result. The
-checkout installs its existing inference extras through a default uv group while the published
-core dependencies and opt-in extras retain their original definitions.
+coverage, active-speaker score window duration, visual filtering and synchronization. They resolve
+those options into one typed configuration. Direct keywords take precedence over defaults from
+an explicitly passed TOML file. The runner records the effective configuration on its result. The
+checkout installs its existing inference extras through a default uv group while the published core
+dependencies and opt-in extras retain their original definitions.
 
 `processing.py` is the application boundary. `VideoAnalyzer` coordinates DeepTalk, synchronization,
 then visual selection with one configuration. `TalkingFaceSequence.analyze` delegates here.
@@ -631,13 +634,27 @@ size and SHA-256 of the pinned upstream asset before using it or publishing a do
 per-user cache. Verified checkout assets can be reused and explicit local paths and custom
 extractors remain available. No model binaries are bundled with the package.
 
-The dataset manifest has one JSON object per usable MP4/NPZ pair, with paths relative to the
-dataset root, source identity and interval, FLAME provenance and frame availability. The writer
-checks the exported MP4 frame timestamps against the archive on the source timeline, accounting
-for MP4 timestamp precision. A coverage rule applies after analysis and leaves selection
-unchanged. The summary records effective settings and per-source or per-segment failures.
-The manifest and summary are published with the staged sample files from the same filesystem.
-Replacement is explicit and limited to a recognized output directory.
+The dataset manifest has one JSON object per complete sample, with relative output paths and
+source identity and interval. `parameters` and `meshes` independently select FLAME and/or GNM.
+Calls using either selector write schema version 3 with separate `gnm` and `gnm_mesh` paths.
+Existing calls use schema version 2, export FLAME parameters and optionally its mesh with
+`export_mesh=True`. Disabled paths are `null`. Coverage and MP4 timestamp checks apply whenever
+facial data is estimated. Media-only exports skip the estimator and leave facial metadata null.
+
+The WAV is written from the original audio as float32 PCM at its native rate and layout. A WAV
+uses one continuous sample clock, so timestamp jitter within one millisecond or one sample is
+treated as continuous. Larger gaps are filled with zero samples and overlaps are trimmed. The
+manifest records the first sample's source timestamp and sample rate. The mesh NPZ serializes
+the decoder's vertices, shared triangles, source timeline, validity mask, coordinate convention
+and asset provenance. Selected facial outputs share one SMIRK/FLAME result per segment. A
+requested GNM output loads the local GNM model and landmark assets once and fits once per segment.
+FLAME geometry is reused for the GNM landmarks and the exported FLAME mesh when both need it.
+Saving GNM coefficients leaves vertex decoding for a later call unless its mesh is also requested.
+
+Samples with any requested file missing after a failure are discarded. The summary records
+effective export options and per-source or per-segment failures. The manifest and summary are
+published with the staged sample files from the same filesystem. Replacement is explicit and
+limited to a recognized output directory.
 
 A sequence created by `from_video` starts at zero and has `end_seconds=None`, meaning decode to
 end-of-stream. Reported stream/container duration is informational metadata, not an absolute source
@@ -739,9 +756,11 @@ UI to be removed or replaced without changing core contracts or the DeepTalk ada
 Both streams use relative media time (`source_time - sequence.start_seconds`) only inside the
 adapter. Audio timestamps identify each chunk's exclusive end. A lazy two-way merge feeds video
 before audio on exact ties, with no realtime playback, clock, thread, or wall-clock timestamp.
-DeepTalk is evaluated incrementally in roughly one-second windows before its ten-second audio buffer
-can evict earlier samples. After each evaluation, mouth images older than the completed window are
-pruned while a frame exactly on the shared boundary is retained. Results are copied into immutable,
+DeepTalk is evaluated incrementally in one-second windows by default. Python callers can select
+half-second windows, and the adapter stores the effective duration in the active-speaker provenance.
+Incremental evaluation runs before the ten-second audio buffer evicts earlier samples. After each
+evaluation, mouth images older than the completed window are pruned while a frame exactly on the
+shared boundary is retained. Results are copied into immutable,
 validated integration-specific face observations, VAD intervals, score windows, provenance, and
 diagnostic issue codes on the original source timeline; no DeepTalk profiles, images, audio frames,
 or embeddings escape. A face observation preserves the bounding box, raw InspireFace head pose in
@@ -765,18 +784,16 @@ only a `candidate`; it is not accepted until later stages pass. These preliminar
 scores are immutable instantaneous evidence.
 
 The temporal policy merges adjacent preliminary candidates for the same identity within one shot.
-It may also bridge at most 1.25 seconds containing only non-positive ASD evidence or a brief VAD
-interruption when positive ASD evidence resumes immediately for the same face. The gap itself must
-retain at least 90% face coverage, no missing-face interval above 200 milliseconds, exactly one
-visible face, continuous preliminary coverage, and no shot boundary. Ambiguity, identity change,
-missing scores, missing faces, longer gaps, and trailing rejected time remain hard stops. This
-offline look-ahead is the hangover: it delays the continuity decision but does not append grace
-silence when positive evidence never returns. Every retained gap is recorded in
-`bridged_gap_intervals`, while its red preliminary decision remains visible in the report.
+It may also bridge at most 1.25 seconds classified entirely as `no_speech` when positive ASD
+evidence resumes immediately for the same face. Detected speech with a non-positive ASD score
+splits the run, including when it occurs beside a pause in the same gap. The gap itself must retain
+at least 90% face coverage, no missing-face interval above 200 milliseconds, exactly one visible
+face, continuous preliminary coverage, and no shot boundary. Ambiguity, identity change, missing
+scores, missing faces, and longer gaps also split the run. A pause can be bridged only with a
+following candidate. Every retained gap is recorded in `bridged_gap_intervals`, and its preliminary
+decision remains visible in the report.
 
-This prevents an isolated ASD failure from fragmenting a clip without treating VAD plus one visible
-face as proof of speaking, and it still prevents a reused DeepTalk local track ID from bridging a
-scene cut. The structural policy then measures duration, detection coverage against the 25 Hz grid,
+The structural policy then measures duration, detection coverage against the 25 Hz grid,
 the largest interval without a face detection, and raw-score min/mean/max over positive candidate
 evidence. Initial defaults require two seconds, 90% coverage, and no visibility gap above 200
 milliseconds. They are explicit conservative starting values rather than calibrated guarantees;

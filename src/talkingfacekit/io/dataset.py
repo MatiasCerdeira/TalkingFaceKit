@@ -1,19 +1,50 @@
-"""Atomic JSON metadata linking one exported clip to its facial-parameter archive."""
+"""Write metadata and mesh archives for exported dataset samples."""
 
 from __future__ import annotations
 
+import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+import numpy as np
 
 from talkingfacekit.analysis import TalkingFaceSegment
 from talkingfacekit.flame import FlameResult
 from talkingfacekit.io.analysis import _write_json
 from talkingfacekit.io.provenance import code_revision
+from talkingfacekit.mesh import FaceMeshTrack
 
 if TYPE_CHECKING:
     from talkingfacekit.dataset import DatasetVideo
 
 _SCHEMA_VERSION = 1
+
+
+def write_mesh_archive(mesh: FaceMeshTrack, path: Path, provenance: Mapping[str, str]) -> None:
+    """Write decoded geometry to a staged NumPy archive.
+
+    Parameters
+    ----------
+    mesh
+        Source-aligned vertices, shared triangles, timestamps and detection mask.
+    path
+        New NPZ path in an existing staging directory. The caller owns cleanup on failure.
+    provenance
+        Decoder information, including model asset hashes, stored as JSON text.
+    """
+    with path.open("xb") as stream:
+        np.savez_compressed(
+            stream,
+            vertices=mesh.vertices,
+            triangles=mesh.triangles,
+            frame_indices=mesh.frame_indices,
+            timestamps_seconds=mesh.timestamps_seconds,
+            detected=mesh.detected,
+            topology=mesh.topology,
+            coordinate_system=mesh.coordinate_system,
+            provenance=json.dumps(dict(provenance)),
+        )
 
 
 def save_dataset_metadata(

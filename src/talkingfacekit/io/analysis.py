@@ -118,6 +118,9 @@ def save_collection_result(
                 "source": str(item.path.resolve()),
                 "output": None if item.output_path is None else str(item.output_path.resolve()),
                 "status": "failed" if item.error is not None else "completed",
+                "asd_window_seconds": None
+                if item.result is None
+                else item.result.active_speaker.provenance.asd_window_seconds,
                 "error": None
                 if item.error is None
                 else {"type": item.error.error_type, "message": item.error.message},

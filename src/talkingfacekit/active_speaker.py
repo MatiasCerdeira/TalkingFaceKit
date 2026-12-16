@@ -14,6 +14,8 @@ from itertools import pairwise
 from types import MappingProxyType
 from typing import Literal, cast
 
+DEFAULT_ASD_WINDOW_SECONDS = 1.0
+
 _VIDEO_FPS = 25
 _AUDIO_SAMPLE_RATE_HZ = 16_000
 _VIDEO_TIMESTAMP_TOLERANCE_SECONDS = 1e-9
@@ -186,6 +188,23 @@ class SpeechInterval:
             raise ValueError(f"unsupported DeepTalk speech interval status: {self.status}")
 
 
+def validate_asd_window_seconds(value: float) -> None:
+    """Validate the nominal duration of an active-speaker score window in seconds.
+
+    Parameters
+    ----------
+    value
+        Score window duration, either 0.5 or 1.0 seconds.
+
+    Raises
+    ------
+    ValueError
+        If the value is outside the supported durations.
+    """
+    if isinstance(value, bool) or not isinstance(value, int | float) or value not in (0.5, 1.0):
+        raise ValueError("asd_window_seconds must be 0.5 or 1.0")
+
+
 @dataclass(frozen=True, slots=True)
 class ActiveSpeakerProvenance:
     """Describe the fixed DeepTalk media transformation and optional capabilities.
@@ -200,12 +219,19 @@ class ActiveSpeakerProvenance:
         Mono signed-16-bit PCM rate submitted to the backend.
     speaker_embeddings_available
         Always false for this adapter because voiceprints are deliberately disabled.
+    asd_window_seconds
+        Nominal score window length in seconds. The last window may be shorter.
     """
 
     backend_version: str
     video_sample_rate_hz: int = _VIDEO_FPS
     audio_sample_rate_hz: int = _AUDIO_SAMPLE_RATE_HZ
     speaker_embeddings_available: bool = False
+    asd_window_seconds: float = DEFAULT_ASD_WINDOW_SECONDS
+
+    def __post_init__(self) -> None:
+        """Validate the recorded score window duration."""
+        validate_asd_window_seconds(self.asd_window_seconds)
 
 
 @dataclass(frozen=True, slots=True)
@@ -377,9 +403,8 @@ class CandidatePolicy:
     maximum_face_gap_seconds
         Maximum time without the same face being observed in a final run or bridgeable gap.
     maximum_bridge_gap_seconds
-        Maximum rejected interval that may be bridged when positive ASD evidence for the same face
-        exists immediately before and after it. The same limit acts as offline look-ahead grace;
-        trailing rejected time is never added without later positive evidence.
+        Maximum interval with no detected speech that may be bridged between two candidates for
+        the same face. A bridge requires positive ASD evidence on both sides.
     """
 
     minimum_duration_seconds: float = 2.0
@@ -631,11 +656,11 @@ def build_candidate_runs(
 ) -> tuple[CandidateRun, ...]:
     """Apply temporal continuity and structural stability checks to candidate evidence.
 
-    Adjacent candidates for the same face are merged within one shot. A short rejected interval can
-    also be bridged when it contains only an ASD-negative or brief no-speech decision, the same sole
-    face remains sufficiently visible, and positive ASD evidence resumes immediately afterward.
-    Raw preliminary decisions remain unchanged. Scene cuts, ambiguity, identity changes,
-    missing evidence, excessive duration, or unstable visibility always prevent bridging.
+    Adjacent candidates for the same face are merged within one shot. A brief interval classified
+    entirely as no speech can be bridged when the same sole face remains sufficiently visible and
+    positive ASD evidence resumes immediately afterward. Detected speech with a non-positive ASD
+    score splits the run. Raw preliminary decisions remain unchanged. Scene cuts, ambiguity,
+    identity changes, missing evidence, excessive duration, or unstable visibility prevent bridging.
 
     Parameters
     ----------
@@ -736,12 +761,8 @@ def _can_join_candidate_segments(
         return False
 
     face_id = cast(int, previous.face_id)
-    bridgeable_reasons = {
-        ("non_positive_active_speaker_score",),
-        ("no_speech",),
-    }
     if any(
-        segment.visible_face_ids != (face_id,) or segment.reason_codes not in bridgeable_reasons
+        segment.visible_face_ids != (face_id,) or segment.reason_codes != ("no_speech",)
         for segment in gap_segments
     ):
         return False

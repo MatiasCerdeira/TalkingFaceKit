@@ -91,8 +91,9 @@ def install_fake_pipeline(
     )
 
 
+@pytest.mark.parametrize("asd_window_seconds", [None, 0.5])
 def test_analyzes_one_sequence_on_a_single_source_relative_timeline(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, asd_window_seconds: float | None
 ) -> None:
     detector = FakeDetector()
     install_fake_pipeline(
@@ -111,7 +112,14 @@ def test_analyzes_one_sequence_on_a_single_source_relative_timeline(
         ],
     )
 
-    result = deeptalk.analyze_sequence(make_sequence())
+    source = make_sequence()
+    result = (
+        deeptalk.analyze_sequence(source)
+        if asd_window_seconds is None
+        else deeptalk.analyze_sequence(source, asd_window_seconds=asd_window_seconds)
+    )
+    window_seconds = asd_window_seconds if asd_window_seconds is not None else 1.0
+    window_count = int(10 / window_seconds)
 
     append_order = [operation for operation in detector.operation_log if operation[0] != "evaluate"]
     assert [timestamp for _, timestamp in append_order] == sorted(
@@ -122,7 +130,9 @@ def test_analyzes_one_sequence_on_a_single_source_relative_timeline(
         ("evaluate", 1.0)
     )
     assert all(0.0 <= timestamp <= 10.0 for _, timestamp in append_order)
-    assert detector.evaluate_calls == [(float(index), float(index + 1)) for index in range(10)]
+    assert detector.evaluate_calls == [
+        (index * window_seconds, (index + 1) * window_seconds) for index in range(window_count)
+    ]
 
     assert [observation.source_timestamp_seconds for observation in result.face_observations] == [
         pytest.approx(10.0),
@@ -132,7 +142,7 @@ def test_analyzes_one_sequence_on_a_single_source_relative_timeline(
     assert result.face_observations[0].bounding_box_xywh == (1.0, 2.0, 30.0, 40.0)
     assert result.face_observations[0].head_pose_yaw_pitch_roll_degrees == (8.0, -3.5, 1.25)
     assert result.face_observations[0].raw_face_quality_score == 0.875
-    assert len(result.score_windows) == 10
+    assert len(result.score_windows) == window_count
     assert result.score_windows[0].source_start_seconds == pytest.approx(10.0)
     assert result.score_windows[-1].source_end_seconds == pytest.approx(20.0)
     assert result.score_windows[0].raw_scores == {}
@@ -140,6 +150,7 @@ def test_analyzes_one_sequence_on_a_single_source_relative_timeline(
     assert result.speech_intervals == ()
     assert result.provenance.backend_version == "0.3.1"
     assert result.provenance.speaker_embeddings_available is False
+    assert result.provenance.asd_window_seconds == window_seconds
     assert result.shot_boundaries == ()
     assert result.issues == ()
 

@@ -349,14 +349,16 @@ def test_cli_verifies_then_scores_without_real_models(
     analyzed: list[tuple[float, float | None]] = []
 
     def fake_analyze(
-        sequence: TalkingFaceSequence, *, candidate_policy: object = None
+        sequence: TalkingFaceSequence, *, candidate_policy: object = None, asd_window_seconds: float
     ) -> DeepTalkAnalysisResult:
         analyzed.append((sequence.start_seconds, sequence.end_seconds))
         return DeepTalkAnalysisResult(
             face_observations=(),
             speech_intervals=(),
             score_windows=(DeepTalkScoreWindow(0.0, 1.0, {}),),
-            provenance=DeepTalkAnalysisProvenance(backend_version="0.3.1"),
+            provenance=DeepTalkAnalysisProvenance(
+                backend_version="0.3.1", asd_window_seconds=asd_window_seconds
+            ),
             candidate_runs=(
                 DeepTalkCandidateRun(
                     source_start_seconds=0.2,
@@ -395,6 +397,7 @@ def test_cli_verifies_then_scores_without_real_models(
     assert report["overall"]["recall"] == 1.0
     assert report["manifest_sha256"] == lock_path.read_text().strip()
     assert report["cases"][0]["predicted"] == [[0.2, 0.8]]
+    assert report["cases"][0]["asd_window_seconds"] == 1.0
     assert report["cases"][0]["diagnostics"]["candidate_runs"][0]["reason_codes"] == [
         "structural_policy_passed"
     ]

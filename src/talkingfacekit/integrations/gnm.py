@@ -19,6 +19,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from talkingfacekit.flame import FlameResult
+from talkingfacekit.gnm import GnmResult
 from talkingfacekit.integrations._flame_model import _rotation_matrices
 from talkingfacekit.mesh import FaceMeshTrack
 from talkingfacekit.tracking.landmarks import FaceLandmarkTrack
@@ -99,8 +100,8 @@ class GnmHead:
         Explicit local ``gnm_head.npz`` from the official GNM Head v3.0 release. It is read with
         ``allow_pickle=False``; only the geometry fields are loaded and validated.
     landmarks
-        Explicit local ``head_sparse_68.txt``: 68 rows of three vertex indices and three
-        barycentric weights, in iBUG-68 order.
+        Optional local ``head_sparse_68.txt``: 68 rows of three vertex indices and three
+        barycentric weights, in iBUG-68 order. Required for fitting and optional for decoding.
 
     Attributes
     ----------
@@ -116,22 +117,23 @@ class GnmHead:
     part of the linear expression basis. This is CPU evaluation without gradients.
     """
 
-    def __init__(self, model: str | Path, *, landmarks: str | Path) -> None:
+    def __init__(self, model: str | Path, *, landmarks: str | Path | None = None) -> None:
         model_path = Path(model).expanduser()
-        landmarks_path = Path(landmarks).expanduser()
         self._model = _load_model(model_path)
-        self._landmarks = _landmark_operator(
-            self._model, *_load_landmarks(landmarks_path, self._model.template.shape[0])
-        )
-        self.provenance: Mapping[str, str] = MappingProxyType(
-            {
-                "model_variant": GNM_MODEL_VARIANT,
-                "model_sha256": _sha256(model_path),
-                "landmarks_sha256": _sha256(landmarks_path),
-                "implementation": "talkingfacekit-gnm-numpy-v1",
-                "reference": _REFERENCE,
-            }
-        )
+        self._landmarks: _LandmarkOperator | None = None
+        provenance = {
+            "model_variant": GNM_MODEL_VARIANT,
+            "model_sha256": _sha256(model_path),
+            "implementation": "talkingfacekit-gnm-numpy-v1",
+            "reference": _REFERENCE,
+        }
+        if landmarks is not None:
+            landmarks_path = Path(landmarks).expanduser()
+            self._landmarks = _landmark_operator(
+                self._model, *_load_landmarks(landmarks_path, self._model.template.shape[0])
+            )
+            provenance["landmarks_sha256"] = _sha256(landmarks_path)
+        self.provenance: Mapping[str, str] = MappingProxyType(provenance)
 
     def fit(
         self,
@@ -174,13 +176,15 @@ class GnmHead:
         Raises
         ------
         ValueError
-            If the timeline, mask, landmark count or regularization is incompatible, or if the
-            result already contains GNM parameters.
+            If landmark definitions are missing, the inputs are incompatible, or the result
+            already contains GNM parameters.
         """
         if not isinstance(result, FlameResult):
             raise TypeError("result must be a FlameResult")
         if not isinstance(landmarks, FaceLandmarkTrack):
             raise TypeError("landmarks must be a FaceLandmarkTrack")
+        if self._landmarks is None:
+            raise ValueError("GNM fitting requires an explicit landmark definition")
         if (
             isinstance(regularization, bool)
             or not isinstance(regularization, (int, float))
@@ -245,13 +249,13 @@ class GnmHead:
             provenance={**result.provenance, **provenance},
         )
 
-    def decode(self, result: FlameResult, *, batch_size: int = 16) -> FaceMeshTrack:
+    def decode(self, result: FlameResult | GnmResult, *, batch_size: int = 16) -> FaceMeshTrack:
         """Generate an aligned GNM mesh track from stored parameters, without inference.
 
         Parameters
         ----------
         result
-            Complete interval carrying float32 extras ``gnm_identity`` ``(N, 253)``,
+            Standalone GNM parameters or a fitted FLAME interval carrying ``gnm_identity`` ``(N, 253)``,
             ``gnm_expression`` ``(N, 383)``, ``gnm_rotations`` ``(N, 4, 3)`` axis-angle radians
             and ``gnm_translation`` ``(N, 3)`` meters, written for this exact model asset.
         batch_size
@@ -270,8 +274,8 @@ class GnmHead:
         ValueError
             If the parameters are missing, malformed or belong to a different model asset.
         """
-        if not isinstance(result, FlameResult):
-            raise TypeError("result must be a FlameResult")
+        if not isinstance(result, (FlameResult, GnmResult)):
+            raise TypeError("result must be a FlameResult or GnmResult")
         if isinstance(batch_size, bool) or not isinstance(batch_size, int):
             raise TypeError("batch_size must be an integer")
         if batch_size <= 0:
@@ -299,8 +303,10 @@ class GnmHead:
             detected=result.estimated.copy(),
         )
 
-    def _stored_parameters(self, result: FlameResult) -> tuple[NDArray[np.float32], ...]:
-        """Return validated identity, expression, rotation and translation extras."""
+    def _stored_parameters(
+        self, result: FlameResult | GnmResult
+    ) -> tuple[NDArray[np.float32], ...]:
+        """Return identity, expression, rotations and translation for this model asset."""
         model = self._model
         expected = {
             "gnm_identity": (model.identity_basis.shape[0],),
@@ -308,14 +314,15 @@ class GnmHead:
             "gnm_rotations": (model.parents.size, 3),
             "gnm_translation": (3,),
         }
-        missing = [name for name in expected if name not in result.extras]
+        parameters = result.parameters if isinstance(result, GnmResult) else result.extras
+        missing = [name for name in expected if name not in parameters]
         if missing:
             raise ValueError(f"result has no stored GNM parameters: missing {', '.join(missing)}")
         if result.provenance.get("gnm_model_sha256") != self.provenance["model_sha256"]:
             raise ValueError("stored GNM parameters were written for a different GNM model asset")
         values: list[NDArray[np.float32]] = []
         for name, components in expected.items():
-            array = result.extras[name]
+            array = parameters[name]
             shape = (result.frame_count, *components)
             if array.dtype != np.dtype(np.float32) or array.shape != shape:
                 raise ValueError(f"{name} must be float32 with shape {shape}")

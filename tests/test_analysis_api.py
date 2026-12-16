@@ -66,9 +66,13 @@ def test_sequence_analysis_has_typed_segments_and_preserves_input(
     policies: list[CandidatePolicy | None] = []
 
     def analyze(
-        item: TalkingFaceSequence, *, candidate_policy: CandidatePolicy | None = None
+        item: TalkingFaceSequence,
+        *,
+        candidate_policy: CandidatePolicy | None = None,
+        asd_window_seconds: float,
     ) -> ActiveSpeakerResult:
         assert item is original
+        assert asd_window_seconds == 1.0
         policies.append(candidate_policy)
         return raw
 
@@ -93,6 +97,7 @@ def test_sequence_analysis_has_typed_segments_and_preserves_input(
     assert saved["interval"] == [10, 18]
     assert saved["selected_intervals"][0]["source_start_seconds"] == 10
     assert saved["score_windows"][0]["raw_scores"] == {"1": 2.0}
+    assert saved["provenance"]["asd_window_seconds"] == 1.0
     assert saved["source_metadata"]["width"] == 640
     assert len(saved["source_sha256"]) == 64
     # Rendering the same result must never call a model again.
@@ -139,6 +144,32 @@ def test_analysis_keywords_override_toml_policy(
     assert sequence().analyze(config_file=preset, visual_filter=False).visual_filter is None
     with pytest.raises(ValueError, match="min_duration_seconds"):
         sequence().analyze(min_duration_seconds=float("nan"))
+
+
+def test_asd_window_option_reaches_inference_and_is_saved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw = evidence()
+
+    def analyze(
+        item: TalkingFaceSequence, *, candidate_policy: CandidatePolicy, asd_window_seconds: float
+    ) -> ActiveSpeakerResult:
+        return replace(
+            raw, provenance=replace(raw.provenance, asd_window_seconds=asd_window_seconds)
+        )
+
+    monkeypatch.setattr(deeptalk, "analyze_sequence", analyze)
+    result = sequence().analyze(AnalysisConfig(asd_window_seconds=1.0), asd_window_seconds=0.5)
+    assert result.config is not None and result.config.asd_window_seconds == 0.5
+    assert result.active_speaker.provenance.asd_window_seconds == 0.5
+    saved = json.loads(result.save(tmp_path / "analysis.json").read_text(encoding="utf-8"))
+    assert saved["provenance"]["asd_window_seconds"] == 0.5
+
+    configured = sequence().analyze(AnalysisConfig(asd_window_seconds=0.5))
+    assert configured.active_speaker.provenance.asd_window_seconds == 0.5
+    for invalid in (0.25, True, float("nan")):
+        with pytest.raises(ValueError, match="asd_window_seconds"):
+            sequence().analyze(asd_window_seconds=invalid)
 
 
 def test_sync_model_is_reused_and_visual_cannot_promote_rejection(

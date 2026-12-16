@@ -73,18 +73,60 @@ checks are opt-in. To reuse detailed settings, pass `config_file="talkingfacekit
 either operation. Explicit keyword arguments take precedence. Existing `AnalysisConfig`
 calls continue to work.
 
+Use `video.analyze(asd_window_seconds=0.5)` or `collection.analyze(asd_window_seconds=0.5)`
+to score half-second windows. The default is 1.0 second. The effective value is available in
+`result.active_speaker.provenance.asd_window_seconds` and is included in saved analysis results.
+
+### Choose which files to export
+
+`export_dataset()` writes FLAME parameters and an MP4 by default. Set `export_clip=False` to
+read the selected frames from the source videos during training. The same options work for a
+single video and a collection.
+
+```python
+manifest = analysis.export_dataset(
+    "dataset/interview-comparison",
+    export_clip=False,
+    export_wav=True,
+    parameters=("flame", "gnm"),
+    meshes=("flame", "gnm"),
+)
+```
+
+Choose `"flame"`, `"gnm"` or both for each selector. Pass an empty tuple to omit that type of
+output. For example, `parameters=(), meshes=("gnm",)` exports a GNM mesh without saving either
+parameter file. `export_mesh=True` remains a shortcut for `meshes=("flame",)` when `meshes` is omitted.
+
+The WAV uses float32 PCM at the source sample rate and channel layout. It can be exported with or
+without the MP4. FLAME mesh export uses the local FLAME2020 model at `models/flame2020/generic_model.pkl`
+and, for SMIRK, `l_eyelid.npy` and `r_eyelid.npy` in `models/smirk/`. GNM outputs fit GNM Head v3.0
+to FLAME landmarks from the same estimate. They also use `models/smirk/landmark_embedding.npy`
+and `gnm_head.npz` and `head_sparse_68.txt` under `models/gnm/`. Place these assets locally before
+exporting GNM. Paths are relative to the working directory or the parent of an explicit `config_file`.
+[GNM asset details](docs/research/flame_integration.md#extensión-gnm-head-v30-28-de-noviembre-de-2026)
+
 ### Read the exported dataset
 
 | File | Contents |
 | --- | --- |
-| `manifest.jsonl` | One row per exported pair, with relative paths, source interval and FLAME coverage. `export_dataset()` returns its path. |
+| `manifest.jsonl` | One row per exported sample, with relative paths, source interval and FLAME coverage. `export_dataset()` returns its path. |
 | `dataset_info.json` | Effective settings, model provenance and failures that occurred during analysis or export. |
-| `samples/<id>/clip.mp4` | The selected video interval with its audio. |
-| `samples/<id>/flame.npz` | FLAME parameters per frame, original timestamps and a mask of valid estimates. |
+| `samples/<id>/flame.npz` | FLAME parameters per frame, original timestamps and a mask of valid estimates. Included by default. |
+| `samples/<id>/clip.mp4` | Optional. The selected video interval with its audio. |
+| `samples/<id>/audio.wav` | Optional. Audio from the original video for the selected interval. |
+| `samples/<id>/mesh.npz` | Optional. FLAME vertices per frame, shared triangles, coordinate system, original timestamps and a validity mask. |
+| `samples/<id>/gnm.npz` | Optional. Standalone GNM parameters, source timeline, validity mask and fit provenance. |
+| `samples/<id>/gnm_mesh.npz` | Optional. GNM vertices per frame, shared triangles and the same source timeline and mask. |
 
-Export checks that the MP4 frames match the NPZ timestamps. Pairs that fail validation or
-fall below the requested coverage are recorded in `dataset_info.json`. Use the
-[FLAME mesh example](examples/flame_mesh.py) to reconstruct a mesh from an exported NPZ.
+The `clip`, `wav`, `flame`, `mesh`, `gnm` and `gnm_mesh` paths in each row are `null` when the
+corresponding outputs are disabled. The two GNM fields are present when using the new selectors.
+Each row identifies the original source and interval. For a WAV, `wav_start_source_seconds` gives the original
+timestamp of its first sample and `wav_sample_rate_hz` gives the rate. Export checks that any MP4
+frames match the facial timestamps when exporting facial data. Samples that fail a requested export
+or fall below the applicable coverage threshold are recorded in `dataset_info.json`.
+
+Reload GNM parameters with `talkingfacekit.gnm.GnmResult.load(path)` and pass the result to
+`GnmHead("models/gnm/gnm_head.npz").decode(...)` to reconstruct the mesh later.
 
 ### Where models are stored
 
@@ -137,6 +179,8 @@ for index, segment in enumerate(result.selected_segments, start=1):
 ```
 
 Analysis intervals are half-open `[start, end)` in seconds on the original video's timeline.
+Selection can bridge brief pauses with no detected speech when the same face remains visible.
+Detected speech with a non-positive active-speaker score splits the interval.
 Exported MP4s use clip-relative timestamps. An empty `selected_segments` means that no interval
 met every enabled criterion. Use `result.segments` to inspect decisions on assessed runs and
 `result.active_speaker.preliminary_segments` to inspect earlier speech and face decisions.

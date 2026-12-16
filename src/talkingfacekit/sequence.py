@@ -153,6 +153,7 @@ class TalkingFaceSequence:
         *,
         min_duration_seconds: float | None = None,
         min_face_coverage: float | None = None,
+        asd_window_seconds: float | None = None,
         visual_filter: bool | None = None,
         check_sync: bool | None = None,
         config_file: str | Path | None = None,
@@ -167,6 +168,9 @@ class TalkingFaceSequence:
             explicit side effects of this call, never of ``from_video`` or ``clip``.
         min_duration_seconds, min_face_coverage
             Minimum retained interval length in seconds and detected face fraction in [0, 1].
+        asd_window_seconds
+            Score window length in seconds, either 0.5 or 1.0. Omission uses the configured value
+            or 1.0 by default.
         visual_filter, check_sync
             Enable or disable visual checks or SyncNet. Enabling SyncNet without a local path
             prepares the default verified checkpoint.
@@ -189,6 +193,7 @@ class TalkingFaceSequence:
                 config_file=config_file,
                 min_duration_seconds=min_duration_seconds,
                 min_face_coverage=min_face_coverage,
+                asd_window_seconds=asd_window_seconds,
                 visual_filter=visual_filter,
                 check_sync=check_sync,
             ),

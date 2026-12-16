@@ -18,6 +18,11 @@ import av
 import numpy as np
 from numpy.typing import NDArray
 
+from talkingfacekit.active_speaker import (
+    DEFAULT_ASD_WINDOW_SECONDS,
+    build_candidate_runs,
+    build_preliminary_segments,
+)
 from talkingfacekit.active_speaker import ActiveSpeakerProvenance as DeepTalkAnalysisProvenance
 from talkingfacekit.active_speaker import ActiveSpeakerResult as DeepTalkAnalysisResult
 from talkingfacekit.active_speaker import ActiveSpeakerScoreWindow as DeepTalkScoreWindow
@@ -28,7 +33,6 @@ from talkingfacekit.active_speaker import FaceObservation as DeepTalkFaceObserva
 from talkingfacekit.active_speaker import PreliminarySegment as DeepTalkPreliminarySegment
 from talkingfacekit.active_speaker import ShotBoundary as DeepTalkShotBoundary
 from talkingfacekit.active_speaker import SpeechInterval as DeepTalkSpeechInterval
-from talkingfacekit.active_speaker import build_candidate_runs, build_preliminary_segments
 from talkingfacekit.audio import DecodedAudioChunk
 from talkingfacekit.io.audio import stream_audio_chunks
 from talkingfacekit.io.video import stream_video_frames
@@ -62,7 +66,6 @@ _AUDIO_FRAME_SAMPLE_COUNT = 480
 _AUDIO_REPAIR_BLOCK_SAMPLE_COUNT = 8_192
 _AUDIO_TIMESTAMP_TOLERANCE_SECONDS = 1e-3
 _AUDIO_SAMPLE_COUNT_TOLERANCE = 1e-7
-_SCORE_WINDOW_SECONDS = 1.0
 _INSPIREFACE_RESOURCE_ENV = "INSPIREFACE_RESOURCE_PATH"
 _INSPIREFACE_RESOURCE_SHA256 = "5037ba1f49905b783a1c973d5d58b834a645922cc2814c8e3ca630a38dc24431"
 
@@ -75,14 +78,15 @@ def analyze_sequence(
     sequence: TalkingFaceSequence,
     *,
     candidate_policy: DeepTalkCandidatePolicy | None = None,
+    asd_window_seconds: float = DEFAULT_ASD_WINDOW_SECONDS,
 ) -> DeepTalkAnalysisResult:
     """Run the experimental DeepTalk-ASD 0.3.1 adapter on one sequence offline.
 
     Video is sampled lazily onto a 25 Hz source-time grid. Audio is streamed through PyAV's
     libswresample boundary as mono 16 kHz signed 16-bit PCM in 30 ms frames. Both streams are fed
     in chronological media-time order, with video preceding audio at equal timestamps. DeepTalk is
-    evaluated incrementally in approximately one-second windows so its ten-second audio buffer
-    cannot discard early windows before evaluation.
+    evaluated incrementally in half-second or one-second windows before its ten-second audio
+    buffer evicts earlier samples.
 
     Parameters
     ----------
@@ -91,6 +95,8 @@ def analyze_sequence(
     candidate_policy
         Optional structural thresholds for continuous candidate runs. Defaults are conservative
         starting values and have not yet been calibrated on a labelled evaluation set.
+    asd_window_seconds
+        Nominal score window duration, either 0.5 or 1.0 seconds. Defaults to 1.0.
 
     Returns
     -------
@@ -102,8 +108,8 @@ def analyze_sequence(
     TypeError
         If ``sequence`` is not a :class:`TalkingFaceSequence`.
     ValueError
-        If the source has no audio, its decoded format changes within the selected interval, or no
-        audio samples can be decoded.
+        If the score window duration is unsupported, the source has no audio, its decoded format
+        changes within the selected interval, or no audio samples can be decoded.
     RuntimeError
         If the optional dependency is absent, detector construction fails, DeepTalk is not version
         0.3.1, or its expected private shim boundary changed.
@@ -127,6 +133,9 @@ def analyze_sequence(
     if not sequence.source.metadata.has_audio:
         raise ValueError(f"DeepTalk analysis requires an audio stream: {sequence.source.path}")
 
+    provenance = DeepTalkAnalysisProvenance(
+        backend_version=_DEEPTALK_SUPPORTED_VERSION, asd_window_seconds=asd_window_seconds
+    )
     deeptalk_module = _load_deeptalk_module()
     detector = _create_deeptalk_detector(deeptalk_module)
     shot_boundaries: list[DeepTalkShotBoundary] = []
@@ -147,7 +156,7 @@ def analyze_sequence(
     score_windows: list[DeepTalkScoreWindow] = []
     issues: list[str] = []
     next_window_start_seconds = 0.0
-    next_window_end_seconds = _SCORE_WINDOW_SECONDS
+    next_window_end_seconds = asd_window_seconds
     final_audio_end_seconds: float | None = None
     final_video_timestamp_seconds: float | None = None
     latest_utterance: object | None = None
@@ -185,7 +194,7 @@ def analyze_sequence(
             score_windows.append(score_window)
             _prune_deeptalk_video_buffer(backend, before_seconds=next_window_end_seconds)
             next_window_start_seconds = next_window_end_seconds
-            next_window_end_seconds += _SCORE_WINDOW_SECONDS
+            next_window_end_seconds += asd_window_seconds
 
     if final_audio_end_seconds is None:
         raise ValueError("DeepTalk analysis received no decoded audio samples")
@@ -248,9 +257,7 @@ def analyze_sequence(
         face_observations=tuple(face_observations),
         speech_intervals=tuple(speech_intervals),
         score_windows=tuple(score_windows),
-        provenance=DeepTalkAnalysisProvenance(
-            backend_version=_DEEPTALK_SUPPORTED_VERSION,
-        ),
+        provenance=provenance,
         shot_boundaries=tuple(shot_boundaries),
         audio_timeline_repairs=tuple(audio_timeline_repairs),
         issues=tuple(issues),

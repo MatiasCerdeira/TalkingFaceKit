@@ -343,8 +343,9 @@ def test_analyzes_active_speakers_and_prints_a_readable_summary(
     )
 
     def fake_analyze_sequence(
-        sequence: TalkingFaceSequence, *, candidate_policy: object = None
+        sequence: TalkingFaceSequence, *, candidate_policy: object = None, asd_window_seconds: float
     ) -> DeepTalkAnalysisResult:
+        assert asd_window_seconds == 1.0
         analyzed_intervals.append(
             (sequence.source.path, sequence.start_seconds, sequence.end_seconds)
         )

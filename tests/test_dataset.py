@@ -9,6 +9,8 @@ import av
 import numpy as np
 import pytest
 from numpy.typing import NDArray
+from test_flame_decoder import model_document, write_embedding, write_model
+from test_gnm import model_arrays, write_assets
 
 from talkingfacekit import (
     ActiveSpeakerProvenance,
@@ -18,11 +20,16 @@ from talkingfacekit import (
     TalkingFaceCollection,
     TalkingFaceSegment,
     TalkingFaceSequence,
+    stream_audio_chunks,
     stream_video_frames,
 )
-from talkingfacekit.dataset import build_dataset, export_segments
+from talkingfacekit.dataset import FaceModel, build_dataset, export_segments
 from talkingfacekit.flame import FlameResult
+from talkingfacekit.gnm import GnmResult
 from talkingfacekit.integrations import deeptalk, model_assets, smirk
+from talkingfacekit.integrations import flame as flame_integration
+from talkingfacekit.integrations.gnm import GnmHead
+from talkingfacekit.io import audio as audio_io
 
 _FRAME_RATE = 25
 _SAMPLE_RATE = 16_000
@@ -44,7 +51,7 @@ def source_video(tmp_path_factory: pytest.TempPathFactory) -> Path:
             frame.pts, frame.time_base = index, Fraction(1, _FRAME_RATE)
             container.mux(video.encode(frame))
         container.mux(video.encode())
-        samples = np.zeros((1, 3 * _SAMPLE_RATE), dtype=np.int16)
+        samples = (np.arange(3 * _SAMPLE_RATE) % 2000).astype(np.int16)[None, :]
         sound = av.AudioFrame.from_ndarray(samples, format="s16", layout="mono")
         sound.sample_rate, sound.pts, sound.time_base = _SAMPLE_RATE, 0, Fraction(1, _SAMPLE_RATE)
         container.mux(audio.encode(sound))
@@ -369,6 +376,7 @@ def test_analyze_and_export_dataset_reuses_selection(
     (row,) = [json.loads(line) for line in manifest.read_text("utf-8").splitlines()]
     assert (row["start_seconds"], row["end_seconds"], row["flame_coverage"]) == (0.41, 1.21, 0.95)
     assert row["checkpoint_sha256"] == "b" * 64
+    assert row["wav"] is row["mesh"] is None
     clip = output / row["clip"]
     flame = FlameResult.load(output / row["flame"])
     np.testing.assert_allclose(
@@ -400,7 +408,244 @@ def test_analyze_and_export_dataset_reuses_selection(
     assert json.loads((output / "dataset_info.json").read_text("utf-8"))["export_config"] == {
         "device": "cpu",
         "min_flame_coverage": 0.9,
+        "export_clip": True,
+        "export_wav": False,
+        "export_mesh": False,
     }
+
+
+def test_collection_dataset_exports_wav_and_vertices_without_creating_an_mp4(
+    tmp_path: Path, source_video: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        deeptalk, "analyze_sequence", lambda *args, **kwargs: selection((0.41102, 1.2))
+    )
+    monkeypatch.setattr(
+        TalkingFaceSequence, "export_clip", lambda *args, **kwargs: pytest.fail("MP4")
+    )
+    model_dir = tmp_path / "models" / "flame2020"
+    model_dir.mkdir(parents=True)
+    write_model(model_dir).rename(model_dir / "generic_model.pkl")
+    config = tmp_path / "talkingfacekit.toml"
+    config.write_text("", encoding="utf-8")
+    collection = TalkingFaceCollection.from_videos([source_video]).analyze()
+
+    def extract(sequence: TalkingFaceSequence) -> FlameResult:
+        return replace(fake_flame(sequence), model_variant="flame-2020-generic")
+
+    output = tmp_path / "dataset"
+    manifest = collection.export_dataset(
+        output,
+        export_clip=False,
+        export_wav=True,
+        export_mesh=True,
+        extractor=extract,
+        config_file=config,
+    )
+    row = json.loads(manifest.read_text("utf-8"))
+    assert row["source"] == str(source_video)
+    assert row["clip"] is None
+    assert {path.name for path in (output / row["flame"]).parent.iterdir()} == {
+        "flame.npz",
+        "audio.wav",
+        "mesh.npz",
+    }
+
+    original = list(stream_audio_chunks(source_video, start_seconds=0.41102, end_seconds=1.2))
+    decoded = list(stream_audio_chunks(output / row["wav"]))
+    assert row["wav_start_source_seconds"] == original[0].start_timestamp_seconds
+    assert row["wav_start_source_seconds"] > row["start_seconds"]
+    assert row["wav_sample_rate_hz"] == decoded[0].sample_rate_hz == _SAMPLE_RATE
+    np.testing.assert_array_equal(
+        np.concatenate([chunk.samples for chunk in decoded]),
+        np.concatenate([chunk.samples for chunk in original]),
+    )
+
+    flame = FlameResult.load(output / row["flame"])
+    with np.load(output / row["mesh"], allow_pickle=False) as mesh:
+        assert mesh["vertices"].shape == (flame.frame_count, 5, 3)
+        assert mesh["triangles"].shape == (2, 3)
+        np.testing.assert_array_equal(mesh["timestamps_seconds"], flame.timestamps_seconds)
+        np.testing.assert_array_equal(mesh["frame_indices"], flame.frame_indices)
+        np.testing.assert_array_equal(mesh["detected"], flame.estimated)
+        assert np.isnan(mesh["vertices"][~flame.estimated]).all()
+        assert np.isfinite(mesh["vertices"][flame.estimated]).all()
+
+
+def test_dataset_can_omit_all_optional_files(
+    tmp_path: Path, source_video: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(deeptalk, "analyze_sequence", lambda *args, **kwargs: selection((0.4, 1.2)))
+    analysis = TalkingFaceSequence.from_video(source_video).analyze()
+
+    manifest = analysis.export_dataset("dataset", export_clip=False, extractor=fake_flame)
+
+    row = json.loads(manifest.read_text("utf-8"))
+    assert row["clip"] is row["wav"] is row["mesh"] is None
+    assert row["wav_start_source_seconds"] is row["wav_sample_rate_hz"] is None
+    flame_path = manifest.parent / row["flame"]
+    assert list(flame_path.parent.iterdir()) == [flame_path]
+
+
+@pytest.mark.parametrize(
+    ("parameters", "meshes", "names"),
+    [
+        (("flame", "gnm"), ("flame", "gnm"), {"flame.npz", "mesh.npz", "gnm.npz", "gnm_mesh.npz"}),
+        (("gnm",), (), {"gnm.npz"}),
+        ((), ("gnm",), {"gnm_mesh.npz"}),
+        ((), ("flame",), {"mesh.npz"}),
+    ],
+)
+def test_dataset_selects_parameter_and_mesh_models_independently(
+    tmp_path: Path,
+    source_video: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    parameters: tuple[FaceModel, ...],
+    meshes: tuple[FaceModel, ...],
+    names: set[str],
+) -> None:
+    monkeypatch.setattr(deeptalk, "analyze_sequence", lambda *args, **kwargs: selection((0.4, 1.2)))
+    model_dir = tmp_path / "models"
+    flame_dir = model_dir / "flame2020"
+    flame_dir.mkdir(parents=True)
+    flame_document = model_document()
+    flame_document["v_template"] *= 0.05
+    flame_document["v_template"][3, 2] = 0.01
+    write_model(flame_dir, flame_document).rename(flame_dir / "generic_model.pkl")
+    model = None
+    if "gnm" in (*parameters, *meshes):
+        smirk_dir = model_dir / "smirk"
+        smirk_dir.mkdir()
+        faces = np.arange(68) % 2
+        weights = np.random.default_rng(7).dirichlet([1, 1, 1], size=68).astype(np.float32)
+        write_embedding(
+            smirk_dir,
+            {"full_lmk_faces_idx": faces[None], "full_lmk_bary_coords": weights[None]},
+        )
+        gnm_dir = model_dir / "gnm"
+        gnm_dir.mkdir()
+        gnm_arrays = model_arrays()
+        corners = flame_document["v_template"][flame_document["f"][faces]]
+        gnm_arrays["template_vertex_positions"][:68] = np.einsum("nvc,nv->nc", corners, weights)
+        model, _ = write_assets(gnm_dir, gnm_arrays)
+    config = tmp_path / "talkingfacekit.toml"
+    config.write_text("", encoding="utf-8")
+    analysis = TalkingFaceSequence.from_video(source_video).analyze()
+    extracted: list[FlameResult] = []
+
+    def extract(sequence: TalkingFaceSequence) -> FlameResult:
+        result = replace(fake_flame(sequence), model_variant="flame-2020-generic")
+        extracted.append(result)
+        return result
+
+    output = tmp_path / "dataset"
+    manifest = analysis.export_dataset(
+        output,
+        export_clip=False,
+        parameters=parameters,
+        meshes=meshes,
+        extractor=extract,
+        config_file=config,
+    )
+    (flame,) = extracted
+    info = json.loads((output / "dataset_info.json").read_text("utf-8"))
+    assert info["failures"] == []
+    row = json.loads(manifest.read_text("utf-8"))
+    references = [row[name] for name in ("flame", "mesh", "gnm", "gnm_mesh") if row[name]]
+    assert {Path(path).name for path in references} == names
+    sample = output / "samples" / row["sample_id"]
+    assert {path.name for path in sample.iterdir()} == names
+    assert info["schema_version"] == 3
+    assert info["export_config"]["parameters"] == list(parameters)
+    assert info["export_config"]["meshes"] == list(meshes)
+
+    if row["gnm"]:
+        assert model is not None
+        gnm_path = output / row["gnm"]
+        with np.load(gnm_path, allow_pickle=False) as gnm_archive:
+            assert "shape" not in gnm_archive.files and "expression" not in gnm_archive.files
+        gnm = GnmResult.load(gnm_path)
+        assert gnm.provenance["gnm_fit"]
+        np.testing.assert_array_equal(gnm.timestamps_seconds, flame.timestamps_seconds)
+        np.testing.assert_array_equal(gnm.estimated, flame.estimated)
+        standalone = GnmHead(model).decode(gnm)
+        assert standalone.vertex_count == 70
+        if row["gnm_mesh"]:
+            with np.load(output / row["gnm_mesh"], allow_pickle=False) as archive:
+                np.testing.assert_array_equal(archive["vertices"], standalone.vertices)
+    for key in ("mesh", "gnm_mesh"):
+        if row[key]:
+            with np.load(output / row[key], allow_pickle=False) as archive:
+                np.testing.assert_array_equal(
+                    archive["timestamps_seconds"], flame.timestamps_seconds
+                )
+                np.testing.assert_array_equal(archive["frame_indices"], flame.frame_indices)
+                np.testing.assert_array_equal(archive["detected"], flame.estimated)
+
+
+def test_media_only_dataset_skips_facial_estimation(
+    tmp_path: Path, source_video: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(deeptalk, "analyze_sequence", lambda *args, **kwargs: selection((0.4, 1.2)))
+    monkeypatch.setattr(model_assets, "require_model", lambda *args, **kwargs: pytest.fail("model"))
+    analysis = TalkingFaceSequence.from_video(source_video).analyze()
+
+    manifest = analysis.export_dataset(tmp_path, parameters=(), meshes=(), export_mesh=True)
+
+    row = json.loads(manifest.read_text("utf-8"))
+    assert all(row[name] is None for name in ("flame", "mesh", "gnm", "gnm_mesh", "flame_coverage"))
+    assert (tmp_path / row["clip"]).is_file()
+    assert (row["start_seconds"], row["end_seconds"]) == (0.4, 1.2)
+
+
+def test_missing_gnm_assets_leave_existing_export_usable(
+    tmp_path: Path, source_video: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(deeptalk, "analyze_sequence", lambda *args, **kwargs: selection((0.4, 1.2)))
+    monkeypatch.chdir(tmp_path)
+    analysis = TalkingFaceSequence.from_video(source_video).analyze()
+    output = tmp_path / "dataset"
+    manifest = analysis.export_dataset(output, extractor=fake_flame)
+    original = manifest.read_bytes()
+
+    with pytest.raises(FileNotFoundError, match="GNM export requires local assets:.*gnm_head.npz"):
+        analysis.export_dataset(output, parameters=("gnm",), extractor=fake_flame, overwrite=True)
+
+    assert manifest.read_bytes() == original
+    assert (output / json.loads(original)["flame"]).is_file()
+    assert not (tmp_path / ".dataset.export.lock").exists()
+
+
+def test_requested_wav_failure_discards_the_sample_and_continues(
+    tmp_path: Path, source_video: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        deeptalk, "analyze_sequence", lambda *args, **kwargs: selection((0.4, 1.2), (1.6, 2.4))
+    )
+    analysis = TalkingFaceSequence.from_video(source_video).analyze()
+    write_wav = audio_io.write_wav
+
+    def write(
+        source: Path, path: Path, *, start_seconds: float, end_seconds: float
+    ) -> audio_io.WavExport:
+        if start_seconds == 0.4:
+            path.write_bytes(b"partial WAV")
+            raise OSError("WAV write failed")
+        return write_wav(source, path, start_seconds=start_seconds, end_seconds=end_seconds)
+
+    monkeypatch.setattr(audio_io, "write_wav", write)
+    output = tmp_path / "dataset"
+    manifest = analysis.export_dataset(output, export_wav=True, extractor=fake_flame)
+
+    row = json.loads(manifest.read_text("utf-8"))
+    assert row["start_seconds"] == 1.6
+    assert (output / row["clip"]).is_file() and (output / row["wav"]).is_file()
+    assert len(list((output / "samples").iterdir())) == 1
+    info = json.loads((output / "dataset_info.json").read_text("utf-8"))
+    assert info["schema_version"] == 2
+    assert info["failures"][0]["stage"] == "wav"
+    assert info["failures"][0]["message"] == "WAV write failed"
 
 
 def test_collection_dataset_excludes_misaligned_results_and_retains_analysis_failures(
@@ -429,8 +674,11 @@ def test_empty_dataset_does_not_load_models(
 ) -> None:
     monkeypatch.setattr(deeptalk, "analyze_sequence", lambda *args, **kwargs: selection())
     monkeypatch.setattr(model_assets, "require_model", lambda *args, **kwargs: pytest.fail("model"))
+    monkeypatch.setattr(
+        flame_integration, "FlameDecoder", lambda *args, **kwargs: pytest.fail("mesh")
+    )
     analysis = TalkingFaceSequence.from_video(source_video).analyze()
-    manifest = analysis.export_dataset(tmp_path / "dataset")
+    manifest = analysis.export_dataset(tmp_path / "dataset", export_wav=True, export_mesh=True)
     assert manifest.read_text("utf-8") == ""
 
 

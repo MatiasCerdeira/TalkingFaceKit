@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
-    from talkingfacekit.dataset import FlameExtractor
+    from talkingfacekit.dataset import FaceModel, FlameExtractor
     from talkingfacekit.evaluation import EvaluationCaseResult, EvaluationResult
 
 from talkingfacekit.analysis import AnalysisConfig, TalkingFaceSegment, VideoAnalysisResult
@@ -143,6 +143,11 @@ class CollectionAnalysisResult:
         self,
         output_dir: str | Path,
         *,
+        export_clip: bool = True,
+        export_wav: bool = False,
+        export_mesh: bool = False,
+        parameters: Sequence[FaceModel] | None = None,
+        meshes: Sequence[FaceModel] | None = None,
         extractor: Literal["smirk"] | FlameExtractor = "smirk",
         min_flame_coverage: float | None = None,
         device: Literal["cpu", "cuda", "mps"] | None = None,
@@ -150,12 +155,18 @@ class CollectionAnalysisResult:
         offline: bool = False,
         overwrite: bool = False,
     ) -> Path:
-        """Export selected clips across the collection with the same contract as a single video.
+        """Export selected samples across the collection with the same contract as a single video.
 
         Parameters
         ----------
         output_dir
             Dataset directory, created or replaced when publication succeeds.
+        export_clip, export_wav, export_mesh
+            Write an MP4 clip, a separate WAV, or a FLAME mesh. The mesh flag is a shortcut
+            that applies when ``meshes`` is omitted.
+        parameters, meshes
+            Choose ``"flame"``, ``"gnm"`` or both for each output. Pass an empty sequence to
+            omit that output. Defaults are FLAME parameters and no meshes.
         extractor
             Default SMIRK encoder or a custom interval-to-FLAME callable.
         min_flame_coverage
@@ -174,6 +185,11 @@ class CollectionAnalysisResult:
         return export_analysis_dataset(
             self,
             output_dir,
+            export_clip=export_clip,
+            export_wav=export_wav,
+            export_mesh=export_mesh,
+            parameters=parameters,
+            meshes=meshes,
             extractor=extractor,
             min_flame_coverage=min_flame_coverage,
             device=device,
@@ -280,6 +296,7 @@ class TalkingFaceCollection:
         *,
         min_duration_seconds: float | None = None,
         min_face_coverage: float | None = None,
+        asd_window_seconds: float | None = None,
         visual_filter: bool | None = None,
         check_sync: bool | None = None,
         config_file: str | Path | None = None,
@@ -296,6 +313,9 @@ class TalkingFaceCollection:
             Shared stage configuration, or structural-only defaults.
         min_duration_seconds, min_face_coverage
             Minimum retained interval length in seconds and detected face fraction in [0, 1].
+        asd_window_seconds
+            Score window length in seconds, either 0.5 or 1.0. Omission uses the configured value
+            or 1.0 by default.
         visual_filter, check_sync
             Enable or disable visual checks or SyncNet. SyncNet uses the verified default when
             enabled without a local path.
@@ -331,6 +351,7 @@ class TalkingFaceCollection:
                 config_file=config_file,
                 min_duration_seconds=min_duration_seconds,
                 min_face_coverage=min_face_coverage,
+                asd_window_seconds=asd_window_seconds,
                 visual_filter=visual_filter,
                 check_sync=check_sync if self else None,
             ),

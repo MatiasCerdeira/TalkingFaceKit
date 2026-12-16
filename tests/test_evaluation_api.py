@@ -28,7 +28,10 @@ def analyzed_windows(monkeypatch: pytest.MonkeyPatch) -> list[tuple[float, float
     calls: list[tuple[float, float]] = []
 
     def analyze(
-        sequence: TalkingFaceSequence, *, candidate_policy: CandidatePolicy | None = None
+        sequence: TalkingFaceSequence,
+        *,
+        candidate_policy: CandidatePolicy | None = None,
+        asd_window_seconds: float,
     ) -> ActiveSpeakerResult:
         start, end = sequence.start_seconds, sequence.end_seconds
         assert end is not None
@@ -37,7 +40,7 @@ def analyzed_windows(monkeypatch: pytest.MonkeyPatch) -> list[tuple[float, float
             (),
             (),
             (ActiveSpeakerScoreWindow(start, end, {1: 2.0}),),
-            ActiveSpeakerProvenance("test"),
+            ActiveSpeakerProvenance("test", asd_window_seconds=asd_window_seconds),
             candidate_runs=(
                 CandidateRun(
                     start + 0.1,

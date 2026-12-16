@@ -95,7 +95,9 @@ class VideoAnalyzer:
             raise TypeError("sequence must be a TalkingFaceSequence")
         started = time.perf_counter()
         active_speaker = deeptalk.analyze_sequence(
-            sequence, candidate_policy=self.config.candidate_policy
+            sequence,
+            candidate_policy=self.config.candidate_policy,
+            asd_window_seconds=self.config.asd_window_seconds,
         )
         active_speaker_seconds = time.perf_counter() - started
         synchronization = (

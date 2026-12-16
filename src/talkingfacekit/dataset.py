@@ -1,16 +1,16 @@
-"""Turn selected source segments into linked clip, facial-parameter and metadata files."""
+"""Turn selected source segments into linked facial data and optional media files."""
 
 from __future__ import annotations
 
 import json
 import math
 import shutil
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 
 from talkingfacekit.analysis import AnalysisConfig, TalkingFaceSegment, VideoAnalysisResult
@@ -24,13 +24,23 @@ from talkingfacekit.flame import FlameResult
 from talkingfacekit.sequence import TalkingFaceSequence
 from talkingfacekit.settings import WorkflowSettings, load_workflow_settings
 
+if TYPE_CHECKING:
+    from talkingfacekit.integrations.flame import FlameDecoder
+    from talkingfacekit.integrations.gnm import GnmHead
+    from talkingfacekit.io.audio import WavExport
+
 FlameExtractor = Callable[[TalkingFaceSequence], FlameResult]
 """Estimate facial parameters for a source-timeline sequence, e.g. ``SmirkEncoder.extract``."""
 
-SegmentStage = Literal["export", "flame", "metadata"]
+FaceModel = Literal["flame", "gnm"]
+SegmentStage = Literal["export", "flame", "wav", "mesh", "gnm", "gnm_mesh", "metadata"]
 
 CLIP_NAME = "clip.mp4"
 FLAME_NAME = "flame.npz"
+WAV_NAME = "audio.wav"
+MESH_NAME = "mesh.npz"
+GNM_NAME = "gnm.npz"
+GNM_MESH_NAME = "gnm_mesh.npz"
 METADATA_NAME = "segment.json"
 DATASET_NAME = "dataset.json"
 ANALYSIS_DIR = "analysis"
@@ -46,8 +56,7 @@ class SegmentFailure:
     Attributes
     ----------
     stage
-        Step that raised: clip ``export``, ``flame`` estimation/validation/saving, or
-        ``metadata`` writing.
+        Step that raised during media, parameter, mesh, or metadata export.
     error_type, message
         Python exception class name and diagnostic text.
     """
@@ -71,6 +80,10 @@ class SegmentExport:
         Completed files, or all ``None`` when ``error`` is set.
     error
         Failure description, or ``None`` when every output was written.
+    wav, mesh_path
+        Optional WAV output and FLAME mesh path.
+    gnm_path, gnm_mesh_path
+        Optional GNM parameters and mesh paths.
     """
 
     segment: TalkingFaceSegment
@@ -79,6 +92,19 @@ class SegmentExport:
     flame_path: Path | None = None
     metadata_path: Path | None = None
     error: SegmentFailure | None = None
+    wav: WavExport | None = None
+    mesh_path: Path | None = None
+    gnm_path: Path | None = None
+    gnm_mesh_path: Path | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _FaceExport:
+    extract: FlameExtractor | None
+    parameters: tuple[FaceModel, ...] = ("flame",)
+    meshes: tuple[FaceModel, ...] = ()
+    flame_decoder: FlameDecoder | None = None
+    gnm: GnmHead | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +138,11 @@ def export_analysis_dataset(
     analysis: VideoAnalysisResult | CollectionAnalysisResult,
     output_dir: str | Path,
     *,
+    export_clip: bool = True,
+    export_wav: bool = False,
+    export_mesh: bool = False,
+    parameters: Sequence[FaceModel] | None = None,
+    meshes: Sequence[FaceModel] | None = None,
     extractor: Literal["smirk"] | FlameExtractor = "smirk",
     min_flame_coverage: float | None = None,
     device: Literal["cpu", "cuda", "mps"] | None = None,
@@ -119,7 +150,7 @@ def export_analysis_dataset(
     offline: bool = False,
     overwrite: bool = False,
 ) -> Path:
-    """Publish usable clip/FLAME pairs from a completed analysis.
+    """Publish samples with selected FLAME and GNM outputs and optional media.
 
     Parameters
     ----------
@@ -127,10 +158,17 @@ def export_analysis_dataset(
         Saved-in-memory selection for one or multiple sources.
     output_dir
         Dataset directory. Relative manifest paths are resolved against this directory.
+    export_clip, export_wav, export_mesh
+        Write an MP4 clip, a separate WAV, or a FLAME mesh. The mesh flag applies when
+        ``meshes`` is omitted.
+    parameters, meshes
+        Models to export for each output (``"flame"`` and/or ``"gnm"``). An empty sequence
+        omits that output. Defaults are FLAME parameters and no meshes. GNM outputs use
+        local assets and a landmark fit to the SMIRK/FLAME reconstruction.
     extractor
         Default SMIRK encoder or custom callable returning one FLAME result per source interval.
     min_flame_coverage
-        Required valid frame fraction in [0, 1]. At least one frame must be estimated.
+        Required valid frame fraction in [0, 1] for facial outputs, with at least one estimate.
     device, config_file, offline, overwrite
         Default extractor device, optional TOML preset, offline model resolution and permission
         to replace a prior dataset, respectively.
@@ -142,7 +180,7 @@ def export_analysis_dataset(
 
     Raises
     ------
-    OSError, ValueError
+    OSError, TypeError, ValueError
         If setup fails, options are invalid or the destination conflicts with an existing export.
         Individual segment failures are recorded while the remaining segments are processed.
     """
@@ -156,6 +194,35 @@ def export_analysis_dataset(
         raise ValueError("device must be cpu, cuda or mps")
     if extractor != "smirk" and not callable(extractor):
         raise ValueError("extractor must be 'smirk' or an interval-to-FLAME callable")
+    flags = {
+        "export_clip": export_clip,
+        "export_wav": export_wav,
+        "export_mesh": export_mesh,
+    }
+    for name, enabled in flags.items():
+        if not isinstance(enabled, bool):
+            raise TypeError(f"{name} must be a bool")
+    schema_version = 2 if parameters is None and meshes is None else 3
+    parameter_models = (
+        ("flame",) if parameters is None else _selected_models(parameters, "parameters")
+    )
+    mesh_models = (
+        (("flame",) if export_mesh else ())
+        if meshes is None
+        else _selected_models(meshes, "meshes")
+    )
+    needs_face = bool(parameter_models or mesh_models)
+    needs_gnm = "gnm" in parameter_models or "gnm" in mesh_models
+    if not (needs_face or export_clip or export_wav):
+        raise ValueError("select at least one dataset output")
+    export_config: dict[str, object] = {
+        **flags,
+        "export_mesh": "flame" in mesh_models,
+        "min_flame_coverage": coverage,
+        "device": resolved_device,
+    }
+    if schema_version == 3:
+        export_config.update(parameters=parameter_models, meshes=mesh_models)
 
     root = Path(output_dir).expanduser().absolute()
     root.parent.mkdir(parents=True, exist_ok=True)
@@ -183,19 +250,57 @@ def export_analysis_dataset(
             staging = Path(temporary) / "dataset"
             (staging / "samples").mkdir(parents=True)
             if segments:
-                estimate = (
-                    _smirk_extractor(settings, preset, device=resolved_device, offline=offline)
-                    if extractor == "smirk"
-                    else extractor
+                asset_root = Path.cwd() if preset is None else preset.expanduser().resolve().parent
+                models = asset_root / "models"
+                gnm = _gnm_head(models) if needs_gnm else None
+                flame_decoder = (
+                    _mesh_decoder(models, landmarks=needs_gnm)
+                    if "flame" in mesh_models or needs_gnm
+                    else None
                 )
+                estimate = None
+                if needs_face:
+                    estimate = (
+                        _smirk_extractor(settings, preset, device=resolved_device, offline=offline)
+                        if extractor == "smirk"
+                        else extractor
+                    )
+                face = _FaceExport(estimate, parameter_models, mesh_models, flame_decoder, gnm)
                 for segment in segments:
-                    _add_sample(staging, segment, estimate, coverage, rows, failures)
-            _write_dataset(staging, analysis, rows, failures, coverage, resolved_device)
+                    _add_sample(
+                        staging,
+                        segment,
+                        face,
+                        coverage,
+                        rows,
+                        failures,
+                        export_clip=export_clip,
+                        export_wav=export_wav,
+                        schema_version=schema_version,
+                    )
+            _write_dataset(
+                staging,
+                analysis,
+                rows,
+                failures,
+                export_config,
+                schema_version,
+            )
             _check_destination(root, overwrite=overwrite)
             _publish_dataset(staging, root)
     finally:
         lock.unlink()
     return root / MANIFEST_NAME
+
+
+def _selected_models(values: Sequence[FaceModel], name: str) -> tuple[FaceModel, ...]:
+    if (
+        not isinstance(values, Sequence)
+        or isinstance(values, (str, bytes))
+        or any(value not in ("flame", "gnm") for value in values)
+    ):
+        raise ValueError(f"{name} must be a sequence of 'flame' or 'gnm' models")
+    return tuple(dict.fromkeys(values))
 
 
 def _smirk_extractor(
@@ -225,13 +330,40 @@ def _smirk_extractor(
     return extract
 
 
+def _mesh_decoder(models: Path, *, landmarks: bool) -> FlameDecoder:
+    from talkingfacekit.integrations.flame import FlameDecoder
+
+    eyelids = models / "smirk"
+    has_eyelids = all((eyelids / name).is_file() for name in ("l_eyelid.npy", "r_eyelid.npy"))
+    return FlameDecoder(
+        models / "flame2020" / "generic_model.pkl",
+        smirk_eyelids=eyelids if has_eyelids else None,
+        landmark_embedding=eyelids / "landmark_embedding.npy" if landmarks else None,
+    )
+
+
+def _gnm_head(models: Path) -> GnmHead:
+    from talkingfacekit.integrations.gnm import GnmHead
+
+    model = models / "gnm" / "gnm_head.npz"
+    landmarks = model.with_name("head_sparse_68.txt")
+    missing = [str(path) for path in (model, landmarks) if not path.is_file()]
+    if missing:
+        raise FileNotFoundError(f"GNM export requires local assets: {', '.join(missing)}")
+    return GnmHead(model, landmarks=landmarks)
+
+
 def _add_sample(
     staging: Path,
     segment: TalkingFaceSegment,
-    extract_flame: FlameExtractor,
+    face: _FaceExport,
     coverage: float,
     rows: list[dict[str, object]],
     failures: list[dict[str, object]],
+    *,
+    export_clip: bool,
+    export_wav: bool,
+    schema_version: int,
 ) -> None:
     source = str(segment.source.path.resolve())
     identity = json.dumps([source, segment.start_seconds, segment.end_seconds, segment.face_id])
@@ -242,10 +374,12 @@ def _add_sample(
     result, flame = _export_segment(
         segment,
         staging / relative,
-        extract_flame,
+        face,
         overwrite=False,
         write_metadata=False,
         min_flame_coverage=coverage,
+        export_clip=export_clip,
+        export_wav=export_wav,
     )
     if result.error is not None:
         failures.append(
@@ -260,31 +394,41 @@ def _add_sample(
             }
         )
         return
-    assert flame is not None
-    rows.append(
-        {
-            "sample_id": sample_id,
-            "clip": (relative / CLIP_NAME).as_posix(),
-            "flame": (relative / FLAME_NAME).as_posix(),
-            "source": source,
-            "source_sha256": flame.source_sha256,
-            "start_seconds": segment.start_seconds,
-            "end_seconds": segment.end_seconds,
-            "duration_seconds": segment.duration_seconds,
-            "source_time_offset_seconds": segment.start_seconds,
-            "source_width": segment.source.metadata.width,
-            "source_height": segment.source.metadata.height,
-            "face_id": segment.face_id,
-            "reason_codes": segment.reason_codes,
-            "frame_count": flame.frame_count,
-            "estimated_count": flame.estimated_count,
-            "flame_coverage": flame.estimated_count / flame.frame_count,
-            "flame_backend": flame.provenance["backend"],
-            "flame_model_variant": flame.model_variant,
-            "checkpoint_sha256": flame.provenance["checkpoint_sha256"],
-            "landmarker_sha256": flame.provenance.get("landmarker_sha256"),
-        }
-    )
+    provenance = flame.provenance if flame else {}
+    row: dict[str, object] = {
+        "sample_id": sample_id,
+        "clip": (relative / CLIP_NAME).as_posix() if result.clip_path else None,
+        "flame": (relative / FLAME_NAME).as_posix() if result.flame_path else None,
+        "wav": result.wav.path.relative_to(staging).as_posix() if result.wav else None,
+        "mesh": result.mesh_path.relative_to(staging).as_posix() if result.mesh_path else None,
+        "wav_sample_rate_hz": result.wav.sample_rate_hz if result.wav else None,
+        "wav_start_source_seconds": result.wav.start_source_seconds if result.wav else None,
+        "source": source,
+        "source_sha256": flame.source_sha256 if flame else None,
+        "start_seconds": segment.start_seconds,
+        "end_seconds": segment.end_seconds,
+        "duration_seconds": segment.duration_seconds,
+        "source_time_offset_seconds": segment.start_seconds,
+        "source_width": segment.source.metadata.width,
+        "source_height": segment.source.metadata.height,
+        "face_id": segment.face_id,
+        "reason_codes": segment.reason_codes,
+        "frame_count": flame.frame_count if flame else None,
+        "estimated_count": flame.estimated_count if flame else None,
+        "flame_coverage": flame.estimated_count / flame.frame_count if flame else None,
+        "flame_backend": provenance.get("backend"),
+        "flame_model_variant": flame.model_variant if flame else None,
+        "checkpoint_sha256": provenance.get("checkpoint_sha256"),
+        "landmarker_sha256": provenance.get("landmarker_sha256"),
+    }
+    if schema_version == 3:
+        row.update(
+            gnm=result.gnm_path.relative_to(staging).as_posix() if result.gnm_path else None,
+            gnm_mesh=result.gnm_mesh_path.relative_to(staging).as_posix()
+            if result.gnm_mesh_path
+            else None,
+        )
+    rows.append(row)
 
 
 def _write_dataset(
@@ -292,8 +436,8 @@ def _write_dataset(
     analysis: VideoAnalysisResult | CollectionAnalysisResult,
     rows: list[dict[str, object]],
     failures: list[dict[str, object]],
-    coverage: float,
-    device: str,
+    export_config: dict[str, object],
+    schema_version: int,
 ) -> None:
     from talkingfacekit.io.analysis import _write_json
 
@@ -312,6 +456,7 @@ def _write_dataset(
             row["landmarker_sha256"],
         )
         for row in rows
+        if row["flame_backend"] is not None
     }
     with (staging / MANIFEST_NAME).open("w", encoding="utf-8", newline="\n") as stream:
         for row in rows:
@@ -319,7 +464,7 @@ def _write_dataset(
     _write_json(
         {
             "kind": _DATASET_KIND,
-            "schema_version": 1,
+            "schema_version": schema_version,
             "manifest": MANIFEST_NAME,
             "exported_segments": len(rows),
             "models": [
@@ -333,7 +478,7 @@ def _write_dataset(
             ],
             "failures": failures,
             "analysis_config": configuration,
-            "export_config": {"min_flame_coverage": coverage, "device": device},
+            "export_config": export_config,
         },
         staging / DATASET_INFO_NAME,
         overwrite=False,
@@ -532,8 +677,9 @@ def export_segments(
             if path.exists() and not overwrite:
                 raise FileExistsError(f"segment output already exists: {path}")
     exports: list[SegmentExport] = []
+    face = _FaceExport(extract_flame)
     for segment, directory in zip(items, directories, strict=True):
-        result, _ = _export_segment(segment, directory, extract_flame, overwrite=overwrite)
+        result, _ = _export_segment(segment, directory, face, overwrite=overwrite)
         exports.append(result)
     return tuple(exports)
 
@@ -541,11 +687,13 @@ def export_segments(
 def _export_segment(
     segment: TalkingFaceSegment,
     directory: Path,
-    extract_flame: FlameExtractor,
+    face: _FaceExport,
     *,
     overwrite: bool,
     write_metadata: bool = True,
     min_flame_coverage: float | None = None,
+    export_clip: bool = True,
+    export_wav: bool = False,
 ) -> tuple[SegmentExport, FlameResult | None]:
     """Write one segment completely, or leave none of its named outputs behind.
 
@@ -555,29 +703,65 @@ def _export_segment(
     """
     from talkingfacekit.io.dataset import save_segment_metadata
 
+    flame_path = directory / FLAME_NAME if "flame" in face.parameters else None
+    wav_path = directory / WAV_NAME if export_wav else None
+    mesh_path = directory / MESH_NAME if "flame" in face.meshes else None
+    gnm_path = directory / GNM_NAME if "gnm" in face.parameters else None
+    gnm_mesh_path = directory / GNM_MESH_NAME if "gnm" in face.meshes else None
     stage: SegmentStage = "export"
     try:
         sequence = segment.to_sequence()
         if overwrite:
             # Invalidate completion before any old output can be replaced.
             (directory / METADATA_NAME).unlink(missing_ok=True)
-        clip_path = sequence.export_clip(directory / CLIP_NAME, overwrite=overwrite)
-        stage = "flame"
-        flame = extract_flame(sequence)
-        _validate_flame(flame, segment)
-        if min_flame_coverage is not None:
-            from talkingfacekit.io.clip import validate_clip_timestamps
+        clip_path = (
+            sequence.export_clip(directory / CLIP_NAME, overwrite=overwrite)
+            if export_clip
+            else None
+        )
+        flame = None
+        if face.extract is not None:
+            stage = "flame"
+            flame = face.extract(sequence)
+            _validate_flame(flame, segment)
+            if min_flame_coverage is not None:
+                _validate_sample_coverage(flame, min_flame_coverage, clip_path)
+            if flame_path is not None:
+                flame.save(flame_path, overwrite=overwrite)
+        directory.mkdir(parents=True, exist_ok=True)
+        wav = None
+        if wav_path is not None:
+            from talkingfacekit.io.audio import write_wav
 
-            coverage = flame.estimated_count / flame.frame_count if flame.frame_count else 0.0
-            if not flame.estimated_count or coverage < min_flame_coverage:
-                raise ValueError(
-                    f"FLAME coverage {coverage:.1%} does not meet the export threshold "
-                    f"({min_flame_coverage:.1%}, at least one estimated frame required)"
-                )
-            validate_clip_timestamps(clip_path, flame.timestamps_seconds, segment.start_seconds)
-        flame_path = flame.save(directory / FLAME_NAME, overwrite=overwrite)
+            stage = "wav"
+            wav = write_wav(
+                segment.source.path,
+                wav_path,
+                start_seconds=segment.start_seconds,
+                end_seconds=segment.end_seconds,
+            )
+        if face.flame_decoder is not None:
+            from talkingfacekit.io.dataset import write_mesh_archive
+
+            assert flame is not None
+            stage = "mesh"
+            mesh = face.flame_decoder.decode(flame)
+            if mesh_path is not None:
+                write_mesh_archive(mesh, mesh_path, face.flame_decoder.provenance)
+            if face.gnm is not None:
+                stage = "gnm"
+                fitted = face.gnm.fit(flame, face.flame_decoder.landmarks(mesh))
+                del mesh
+                if gnm_path is not None:
+                    from talkingfacekit.io.gnm import write_gnm_archive
+
+                    write_gnm_archive(fitted, gnm_path)
+                if gnm_mesh_path is not None:
+                    stage = "gnm_mesh"
+                    write_mesh_archive(face.gnm.decode(fitted), gnm_mesh_path, fitted.provenance)
         metadata_path = None
         if write_metadata:
+            assert flame is not None
             stage = "metadata"
             metadata_path = save_segment_metadata(
                 segment,
@@ -590,6 +774,9 @@ def _export_segment(
     except BaseException as error:
         for name in (METADATA_NAME, FLAME_NAME, CLIP_NAME):
             (directory / name).unlink(missing_ok=True)
+        for path in (wav_path, mesh_path, gnm_path, gnm_mesh_path):
+            if path is not None:
+                path.unlink(missing_ok=True)
         if directory.is_dir() and not any(directory.iterdir()):
             directory.rmdir()
         if not isinstance(error, Exception):
@@ -600,7 +787,33 @@ def _export_segment(
             ),
             None,
         )
-    return SegmentExport(segment, directory, clip_path, flame_path, metadata_path), flame
+    return (
+        SegmentExport(
+            segment,
+            directory,
+            clip_path,
+            flame_path,
+            metadata_path,
+            wav=wav,
+            mesh_path=mesh_path,
+            gnm_path=gnm_path,
+            gnm_mesh_path=gnm_mesh_path,
+        ),
+        flame,
+    )
+
+
+def _validate_sample_coverage(flame: FlameResult, minimum: float, clip_path: Path | None) -> None:
+    coverage = flame.estimated_count / flame.frame_count
+    if not flame.estimated_count or coverage < minimum:
+        raise ValueError(
+            f"FLAME coverage {coverage:.1%} does not meet the export threshold "
+            f"({minimum:.1%}, at least one estimated frame required)"
+        )
+    if clip_path is not None:
+        from talkingfacekit.io.clip import validate_clip_timestamps
+
+        validate_clip_timestamps(clip_path, flame.timestamps_seconds, flame.start_seconds)
 
 
 def _validate_flame(flame: object, segment: TalkingFaceSegment) -> None:

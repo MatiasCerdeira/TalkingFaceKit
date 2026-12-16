@@ -1,10 +1,14 @@
-"""Audio streaming through the PyAV integration boundary."""
+"""Audio streaming and WAV writing through the PyAV integration boundary."""
 
 from __future__ import annotations
 
 import math
 from collections.abc import Iterator
+from dataclasses import dataclass
+from fractions import Fraction
+from itertools import chain
 from pathlib import Path
+from typing import cast
 
 import av
 import numpy as np
@@ -13,10 +17,107 @@ from numpy.typing import NDArray
 from talkingfacekit.audio import DecodedAudioChunk
 
 _SAMPLE_OFFSET_TOLERANCE = 1e-7
+_WAV_TIMESTAMP_TOLERANCE_SECONDS = 1e-3
 
 
 class _EmptyAudioIntervalError(ValueError):
     """Signal that decoding succeeded but the selected interval contained no samples."""
+
+
+@dataclass(frozen=True, slots=True)
+class WavExport:
+    """Identify a WAV and map its first sample to source time.
+
+    Attributes
+    ----------
+    path
+        Output WAV path.
+    sample_rate_hz
+        Number of samples per second per channel.
+    start_source_seconds
+        Source presentation timestamp of the first stored sample, in seconds.
+    """
+
+    path: Path
+    sample_rate_hz: int
+    start_source_seconds: float
+
+
+def write_wav(
+    source: Path, destination: Path, *, start_seconds: float, end_seconds: float
+) -> WavExport:
+    """Write source audio into a staged float32 PCM WAV.
+
+    Parameters
+    ----------
+    source
+        Media containing the original audio stream.
+    destination
+        Unpublished path in an existing staging directory. The caller owns cleanup on failure.
+    start_seconds, end_seconds
+        Inclusive start and exclusive end in seconds on the source timeline.
+
+    Returns
+    -------
+    WavExport
+        The output path, original sample rate and source time of its first sample.
+
+    Raises
+    ------
+    ValueError
+        If there are no samples in the interval or its audio format changes.
+
+    Notes
+    -----
+    A WAV has a continuous sample clock. Timestamp jitter up to one millisecond or one sample
+    (whichever is larger) is treated as continuous. Larger gaps are filled with zeros and
+    overlaps are trimmed to preserve source timing on that clock.
+    """
+    chunks = stream_audio_chunks(source, start_seconds=start_seconds, end_seconds=end_seconds)
+    first = next(chunks)
+    rate = first.sample_rate_hz
+    time_base = Fraction(1, rate)
+    origin = first.start_timestamp_seconds
+    tolerance = max(_WAV_TIMESTAMP_TOLERANCE_SECONDS, 1 / rate)
+    layout = first.channel_layout
+    if layout == f"{first.channel_count} channels":
+        layout = {1: "mono", 2: "stereo"}.get(first.channel_count, layout)
+
+    with av.open(destination, mode="w", format="wav") as container:
+        stream = cast(av.AudioStream, container.add_stream("pcm_f32le", rate=rate))
+        stream.codec_context.layout = layout
+        written = 0
+
+        def write(samples: NDArray[np.float32]) -> None:
+            nonlocal written
+            frame = av.AudioFrame.from_ndarray(samples.reshape(1, -1), format="flt", layout=layout)
+            frame.sample_rate = rate
+            frame.time_base = time_base
+            frame.pts = written
+            for packet in stream.encode(frame):
+                container.mux(packet)
+            written += samples.shape[0]
+
+        for chunk in chain((first,), chunks):
+            if (chunk.sample_rate_hz, chunk.channel_layout) != (rate, first.channel_layout):
+                raise ValueError("decoded audio characteristics changed during WAV export")
+            relative_start = chunk.start_timestamp_seconds - origin
+            samples = chunk.samples
+            if abs(relative_start - written / rate) > tolerance:
+                offset = round(relative_start * rate) - written
+                if offset > 0:
+                    while offset:
+                        count = min(offset, rate)
+                        write(np.zeros((count, first.channel_count), dtype=np.float32))
+                        offset -= count
+                else:
+                    samples = samples[-offset:]
+            if samples.size:
+                write(samples)
+        for packet in stream.encode():
+            container.mux(packet)
+
+    return WavExport(destination, rate, origin)
 
 
 def stream_audio_chunks(

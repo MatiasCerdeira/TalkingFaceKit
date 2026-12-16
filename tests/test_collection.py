@@ -1,5 +1,6 @@
 import json
 import shutil
+from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
@@ -80,9 +81,14 @@ def test_collection_continues_records_progress_and_saves_completed_files(
     (videos / "b.mp4").write_bytes(b"corrupt")
     calls: list[Path] = []
 
-    def analyze(sequence: TalkingFaceSequence, **kwargs: object) -> ActiveSpeakerResult:
+    def analyze(
+        sequence: TalkingFaceSequence, *, asd_window_seconds: float, **kwargs: object
+    ) -> ActiveSpeakerResult:
         calls.append(sequence.source.path)
-        return raw_result()
+        raw = raw_result()
+        return replace(
+            raw, provenance=replace(raw.provenance, asd_window_seconds=asd_window_seconds)
+        )
 
     monkeypatch.setattr(deeptalk, "analyze_sequence", analyze)
     output = tmp_path / "outputs"
@@ -97,7 +103,7 @@ def test_collection_continues_records_progress_and_saves_completed_files(
             assert update.outcome.output_path.is_file()
 
     collection = TalkingFaceCollection.from_folder(videos)
-    result = collection.analyze(output_dir=output, on_progress=progress)
+    result = collection.analyze(asd_window_seconds=0.5, output_dir=output, on_progress=progress)
     assert [path.name for path in calls] == ["a.webm", "c.webm"]
     assert [(item.completed, item.total) for item in updates] == [(1, 3), (2, 3), (3, 3)]
     assert len(result.results) == len(result.selected_segments) == 2
@@ -112,6 +118,11 @@ def test_collection_continues_records_progress_and_saves_completed_files(
     assert (output / "0003-c.json").is_file()
     saved = json.loads((output / "collection.json").read_text())
     assert [item["status"] for item in saved["videos"]] == ["completed", "failed", "completed"]
+    assert [item["asd_window_seconds"] for item in saved["videos"]] == [0.5, None, 0.5]
+    assert [item.active_speaker.provenance.asd_window_seconds for item in result.results] == [
+        0.5,
+        0.5,
+    ]
     assert saved["successful_videos"] == 2
     # Overwrite conflicts are detected before any model call.
     with pytest.raises(FileExistsError):

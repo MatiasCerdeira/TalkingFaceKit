@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from talkingfacekit import DecodedAudioChunk, stream_audio_chunks
+from talkingfacekit.io import audio
 
 FIXTURE = Path(__file__).parent / "fixtures" / "example1.webm"
 
@@ -107,3 +108,29 @@ def test_decoded_audio_chunk_exposes_sample_and_channel_counts() -> None:
     assert chunk.sample_count == 4
     assert chunk.channel_count == 2
     assert chunk.end_timestamp_seconds == pytest.approx(0.75)
+
+
+def test_wav_preserves_timing_across_gaps_and_overlaps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rate = 8_000
+
+    def chunk(offset: int, count: int, value: float) -> DecodedAudioChunk:
+        return DecodedAudioChunk(
+            offset, 1.25 + offset / rate, rate, "mono", np.full((count, 1), value, dtype=np.float32)
+        )
+
+    chunks = [chunk(0, 16, 0.25), chunk(32, 24, 0.5), chunk(46, 16, -0.25)]
+    monkeypatch.setattr(audio, "stream_audio_chunks", lambda *args, **kwargs: iter(chunks))
+
+    result = audio.write_wav(
+        tmp_path / "source", tmp_path / "audio.wav", start_seconds=1, end_seconds=2
+    )
+    decoded = list(stream_audio_chunks(result.path))
+
+    assert result.start_source_seconds == 1.25
+    assert result.sample_rate_hz == decoded[0].sample_rate_hz == rate
+    np.testing.assert_array_equal(
+        np.concatenate([chunk.samples[:, 0] for chunk in decoded]),
+        [0.25] * 16 + [0.0] * 16 + [0.5] * 24 + [-0.25] * 6,
+    )

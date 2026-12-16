@@ -7,17 +7,23 @@ no model, tracker, decoder or backend-owned object is retained in these values.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from talkingfacekit.active_speaker import ActiveSpeakerResult, CandidatePolicy
+from talkingfacekit.active_speaker import (
+    DEFAULT_ASD_WINDOW_SECONDS,
+    ActiveSpeakerResult,
+    CandidatePolicy,
+    validate_asd_window_seconds,
+)
 from talkingfacekit.synchronization import SynchronizationPolicy, SynchronizationResult
 from talkingfacekit.video import VideoSource
 from talkingfacekit.visual import VisualPolicy, VisualRegion, VisualResult, VisualStatus
 
 if TYPE_CHECKING:
-    from talkingfacekit.dataset import FlameExtractor
+    from talkingfacekit.dataset import FaceModel, FlameExtractor
     from talkingfacekit.sequence import TalkingFaceSequence
 
 
@@ -36,6 +42,8 @@ class AnalysisConfig:
         Construction normalizes the path; loading and hash verification occur during analysis.
     synchronization_policy
         A/V offset and confidence thresholds. Custom limits require ``syncnet_model``.
+    asd_window_seconds
+        Nominal active-speaker score window duration. Accepts 0.5 or 1.0 seconds and defaults to 1.0.
 
     Notes
     -----
@@ -47,6 +55,7 @@ class AnalysisConfig:
     visual_policy: VisualPolicy | None = None
     syncnet_model: Path | None = None
     synchronization_policy: SynchronizationPolicy = field(default_factory=SynchronizationPolicy)
+    asd_window_seconds: float = DEFAULT_ASD_WINDOW_SECONDS
 
     def __post_init__(self) -> None:
         """Validate stage configuration without accessing files or optional frameworks."""
@@ -60,6 +69,7 @@ class AnalysisConfig:
             object.__setattr__(self, "syncnet_model", Path(self.syncnet_model))
         elif self.synchronization_policy != SynchronizationPolicy():
             raise ValueError("custom synchronization_policy requires syncnet_model")
+        validate_asd_window_seconds(self.asd_window_seconds)
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,6 +244,11 @@ class VideoAnalysisResult:
         self,
         output_dir: str | Path,
         *,
+        export_clip: bool = True,
+        export_wav: bool = False,
+        export_mesh: bool = False,
+        parameters: Sequence[FaceModel] | None = None,
+        meshes: Sequence[FaceModel] | None = None,
         extractor: Literal["smirk"] | FlameExtractor = "smirk",
         min_flame_coverage: float | None = None,
         device: Literal["cpu", "cuda", "mps"] | None = None,
@@ -241,12 +256,18 @@ class VideoAnalysisResult:
         offline: bool = False,
         overwrite: bool = False,
     ) -> Path:
-        """Export selected clips and aligned FLAME parameters without repeating analysis.
+        """Export chosen facial data and media for the selected segments.
 
         Parameters
         ----------
         output_dir
             Dataset directory, created or replaced when publication succeeds.
+        export_clip, export_wav, export_mesh
+            Write an MP4 clip, a separate WAV, or a FLAME mesh. The mesh flag is a shortcut
+            that applies when ``meshes`` is omitted.
+        parameters, meshes
+            Choose ``"flame"``, ``"gnm"`` or both for each output. Pass an empty sequence to
+            omit that output. Defaults are FLAME parameters and no meshes.
         extractor
             Default SMIRK encoder or a custom interval-to-FLAME callable.
         min_flame_coverage
@@ -264,13 +285,18 @@ class VideoAnalysisResult:
         Returns
         -------
         pathlib.Path
-            Published JSON Lines manifest of usable pairs. Failures are in dataset_info.json.
+            Published JSON Lines manifest of complete samples. Failures are in dataset_info.json.
         """
         from talkingfacekit.dataset import export_analysis_dataset
 
         return export_analysis_dataset(
             self,
             output_dir,
+            export_clip=export_clip,
+            export_wav=export_wav,
+            export_mesh=export_mesh,
+            parameters=parameters,
+            meshes=meshes,
             extractor=extractor,
             min_flame_coverage=min_flame_coverage,
             device=device,
