@@ -26,6 +26,7 @@ const get = id => {if(!elements.has(id)) elements.set(id,new Element(id)); retur
 const source = fs.readFileSync(process.argv[2],'utf8');
 const context = vm.createContext({document:{getElementById:get,createElement:tag=>new Element(tag),
   createElementNS:(_,tag)=>new Element(tag),querySelectorAll:()=>get('case-table').children},
+  getComputedStyle:()=>({getPropertyValue:()=>"#222"}),
   window:{devicePixelRatio:1,addEventListener() {},requestAnimationFrame() {}}});
 vm.runInContext(source.match(/<script>([\s\S]*?)<\/script>/)[1],context);
 if(process.argv[3] === 'real-active') {

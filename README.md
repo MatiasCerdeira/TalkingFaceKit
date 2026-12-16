@@ -239,6 +239,31 @@ PowerShell on Windows and sign in with an account that has accepted the [FLAME m
 The script keeps the verified model in the cache and asks for credentials only when it needs to
 download FLAME2020. Use `--model` or `--smirk-eyelids` to supply existing files.
 
+### Review clips and meshes in a local browser
+
+1. Run `uv run python visualizador.py` from the repository root. It opens the viewer in the
+   browser. For a terminal-only start, pass `--no-browser` and open the printed address.
+2. Set the selection controls and drop videos or a folder onto the page. The duration starts at
+   0.5 seconds and applies both before and after visual filtering. The controls also allow
+   changing the raw speaker-score threshold, maximum pause, maximum face gap, and visual limits.
+   The maximum pause starts at 0 seconds. Face coverage uses the preset.
+   Hover over a control or focus it with the keyboard to see its description.
+   Blank fields use the preset. Use `--config path.toml` to select the preset. Changes in the
+   viewer apply to the submitted batch and are never written back to the TOML file.
+   The viewer scores active speakers in 0.25-second windows. Pauses longer than the configured
+   limit split clips. A candidate shorter than one second is discarded when all
+   one-second windows covering it score the same face as inactive.
+3. Open **Ver diagnóstico completo** to review the source video with face boxes, the timeline,
+   and the evidence behind each decision. Download each MP4 or open its synchronized 3D mesh.
+   Choose FLAME or GNM Head before submitting the batch. The mesh is generated on first view.
+   GNM requires the local assets listed in the [GNM example notes](docs/research/flame_integration.md#extensión-gnm-head-v30-28-de-noviembre-de-2026).
+   If FLAME2020 needs an initial sign-in, complete it in the terminal running the viewer.
+
+The viewer runs on `127.0.0.1` and picks a free port by default. Pass `--port` to request a
+specific port. Outputs are temporary, so download the clips you want to keep
+before stopping the example with Ctrl+C. The standalone `flame_mesh.py ... --with-video`
+comparison uses the same layout and its video must remain at the referenced path.
+
 To fit GNM Head v3.0 to the reconstructed FLAME landmarks, see the experimental
 [GNM example](examples/gnm_mesh.py) and its
 [model asset requirements](docs/research/flame_integration.md#extensión-gnm-head-v30-28-de-noviembre-de-2026).

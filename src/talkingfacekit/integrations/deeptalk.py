@@ -62,7 +62,6 @@ _AUDIO_FRAME_SAMPLE_COUNT = 480
 _AUDIO_REPAIR_BLOCK_SAMPLE_COUNT = 8_192
 _AUDIO_TIMESTAMP_TOLERANCE_SECONDS = 1e-3
 _AUDIO_SAMPLE_COUNT_TOLERANCE = 1e-7
-_SCORE_WINDOW_SECONDS = 1.0
 _INSPIREFACE_RESOURCE_ENV = "INSPIREFACE_RESOURCE_PATH"
 _INSPIREFACE_RESOURCE_SHA256 = "5037ba1f49905b783a1c973d5d58b834a645922cc2814c8e3ca630a38dc24431"
 
@@ -75,13 +74,14 @@ def analyze_sequence(
     sequence: TalkingFaceSequence,
     *,
     candidate_policy: DeepTalkCandidatePolicy | None = None,
+    score_window_seconds: float = 1.0,
 ) -> DeepTalkAnalysisResult:
     """Run the experimental DeepTalk-ASD 0.3.1 adapter on one sequence offline.
 
     Video is sampled lazily onto a 25 Hz source-time grid. Audio is streamed through PyAV's
     libswresample boundary as mono 16 kHz signed 16-bit PCM in 30 ms frames. Both streams are fed
     in chronological media-time order, with video preceding audio at equal timestamps. DeepTalk is
-    evaluated incrementally in approximately one-second windows so its ten-second audio buffer
+    evaluated incrementally in windows of at most one second so its ten-second audio buffer
     cannot discard early windows before evaluation.
 
     Parameters
@@ -91,6 +91,10 @@ def analyze_sequence(
     candidate_policy
         Optional structural thresholds for continuous candidate runs. Defaults are conservative
         starting values and have not yet been calibrated on a labelled evaluation set.
+    score_window_seconds
+        Length of the source-time windows aggregated by the speaker detector, in [0.25, 1].
+        The final window may be shorter. Subsecond scoring also evaluates complete one-second
+        windows to check short candidate runs against wider evidence.
 
     Returns
     -------
@@ -102,8 +106,8 @@ def analyze_sequence(
     TypeError
         If ``sequence`` is not a :class:`TalkingFaceSequence`.
     ValueError
-        If the source has no audio, its decoded format changes within the selected interval, or no
-        audio samples can be decoded.
+        If the window length is outside the supported range, the source has no audio, its decoded
+        format changes within the selected interval, or no audio samples can be decoded.
     RuntimeError
         If the optional dependency is absent, detector construction fails, DeepTalk is not version
         0.3.1, or its expected private shim boundary changed.
@@ -116,6 +120,8 @@ def analyze_sequence(
     """
     if not isinstance(sequence, TalkingFaceSequence):
         raise TypeError(f"sequence must be a TalkingFaceSequence, got {type(sequence).__name__}")
+    if isinstance(score_window_seconds, bool) or not 0.25 <= score_window_seconds <= 1:
+        raise ValueError("score_window_seconds must be between 0.25 and 1.0")
     resolved_candidate_policy = (
         DeepTalkCandidatePolicy() if candidate_policy is None else candidate_policy
     )
@@ -145,9 +151,13 @@ def analyze_sequence(
     face_observations: list[DeepTalkFaceObservation] = []
     speech_intervals: list[DeepTalkSpeechInterval] = []
     score_windows: list[DeepTalkScoreWindow] = []
+    context_score_windows: list[DeepTalkScoreWindow] = []
     issues: list[str] = []
     next_window_start_seconds = 0.0
-    next_window_end_seconds = _SCORE_WINDOW_SECONDS
+    next_window_end_seconds = score_window_seconds
+    context_start_seconds = 0.0
+    pruned_before_seconds = 0.0
+    score_context = score_window_seconds < 1.0
     final_audio_end_seconds: float | None = None
     final_video_timestamp_seconds: float | None = None
     latest_utterance: object | None = None
@@ -183,9 +193,31 @@ def analyze_sequence(
                 end_seconds=next_window_end_seconds,
             )
             score_windows.append(score_window)
-            _prune_deeptalk_video_buffer(backend, before_seconds=next_window_end_seconds)
             next_window_start_seconds = next_window_end_seconds
-            next_window_end_seconds += _SCORE_WINDOW_SECONDS
+            next_window_end_seconds += score_window_seconds
+        if score_context:
+            while (
+                context_start_seconds + 1.0
+                <= event_time_seconds + _VIDEO_TIMESTAMP_TOLERANCE_SECONDS
+            ):
+                context_score_windows.append(
+                    _evaluate_score_window(
+                        backend,
+                        source_offset_seconds=sequence.start_seconds,
+                        start_seconds=context_start_seconds,
+                        end_seconds=context_start_seconds + 1.0,
+                    )
+                )
+                context_start_seconds += 1.0
+        # Keep frames until every scoring window that needs them has been evaluated.
+        prune_before_seconds = (
+            min(next_window_start_seconds, context_start_seconds)
+            if score_context
+            else next_window_start_seconds
+        )
+        if prune_before_seconds > pruned_before_seconds:
+            _prune_deeptalk_video_buffer(backend, before_seconds=prune_before_seconds)
+            pruned_before_seconds = prune_before_seconds
 
     if final_audio_end_seconds is None:
         raise ValueError("DeepTalk analysis received no decoded audio samples")
@@ -248,17 +280,18 @@ def analyze_sequence(
         face_observations=tuple(face_observations),
         speech_intervals=tuple(speech_intervals),
         score_windows=tuple(score_windows),
+        context_score_windows=tuple(context_score_windows),
         provenance=DeepTalkAnalysisProvenance(
             backend_version=_DEEPTALK_SUPPORTED_VERSION,
         ),
         shot_boundaries=tuple(shot_boundaries),
         audio_timeline_repairs=tuple(audio_timeline_repairs),
         issues=tuple(issues),
+        candidate_policy=resolved_candidate_policy,
     )
     preliminary_result = replace(
         raw_result,
         preliminary_segments=build_preliminary_segments(raw_result),
-        candidate_policy=resolved_candidate_policy,
     )
     return replace(
         preliminary_result,

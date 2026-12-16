@@ -9,14 +9,15 @@ from collections import defaultdict
 from dataclasses import asdict
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from urllib.parse import quote
 
-from talkingfacekit.active_speaker import ActiveSpeakerResult
+from talkingfacekit.active_speaker import ActiveSpeakerResult, ActiveSpeakerScoreWindow
 from talkingfacekit.sequence import TalkingFaceSequence
 from talkingfacekit.synchronization import SynchronizationResult
 from talkingfacekit.visual import VisualResult
 
 _REPORT_TEMPLATE = r"""<!doctype html>
-<html lang="es">
+<html lang="es" data-theme="__REPORT_THEME__">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -36,6 +37,15 @@ _REPORT_TEMPLATE = r"""<!doctype html>
       --repair: #d474f2;
       --rejected: #f06a6a;
       --uncertain: #9aa7b8;
+    }
+    :root[data-theme=light] {
+      color-scheme: light;
+      --bg: #f7f5f0;
+      --panel: #fffdfa;
+      --panel-2: #f7f5f0;
+      --text: #352b24;
+      --muted: #68594d;
+      --line: #ded6ca;
     }
     * { box-sizing: border-box; }
     body {
@@ -86,7 +96,7 @@ _REPORT_TEMPLATE = r"""<!doctype html>
       font-weight: 600;
       line-height: 1;
     }
-    .speech-pill.inactive { color: var(--text); background: rgb(34 39 47 / 90%); }
+    .speech-pill.inactive { color: var(--text); background: var(--panel-2); }
     .side { padding: 14px; }
     .time {
       margin: 5px 0 14px;
@@ -254,6 +264,8 @@ _REPORT_TEMPLATE = r"""<!doctype html>
     const timeline = document.getElementById("timeline");
     const overlayContext = overlay.getContext("2d");
     const timelineContext = timeline.getContext("2d");
+    const palette = getComputedStyle(document.documentElement);
+    const muted = palette.getPropertyValue("--muted").trim();
     const speechPill = document.getElementById("speech-pill");
     const scoreList = document.getElementById("score-list");
     const segmentDecision = document.getElementById("segment-decision");
@@ -295,6 +307,8 @@ _REPORT_TEMPLATE = r"""<!doctype html>
         face_identity_changed: "cambio de identidad visible",
         no_active_speaker_score: "sin score de active speaker",
         non_positive_active_speaker_score: "score de active speaker no positivo",
+        active_speaker_score_below_threshold: `puntaje de hablante insuficiente (debe superar ${formatScore(REPORT.minimumRawScore)})`,
+        non_positive_speaker_context: "el contexto de 1 s contradice al candidato breve",
         single_visible_face: "un solo rostro visible",
         positive_raw_active_speaker_score: "score crudo positivo",
         structural_policy_passed: "pasó duración, cobertura y estabilidad",
@@ -345,6 +359,17 @@ _REPORT_TEMPLATE = r"""<!doctype html>
         else return interval;
       }
       return null;
+    }
+
+    function speakerContextText(start, end, faceId, reasons) {
+      if (!reasons.includes("non_positive_speaker_context")) return "";
+      const first = containingInterval(REPORT.contextScoreWindows, start + 1e-6);
+      const last = containingInterval(REPORT.contextScoreWindows, end - 1e-6);
+      const scores = [...new Set([first, last])].flatMap(window => {
+        const score = window?.[2].find(item => item[0] === faceId)?.[1];
+        return score == null ? [] : [`${formatTime(window[0])}–${formatTime(window[1])} (${formatScore(score)})`];
+      });
+      return scores.length ? ` · contexto ASD ${scores.join(", ")}` : "";
     }
 
     function nearestFaceFrame(sourceTime) {
@@ -469,6 +494,7 @@ _REPORT_TEMPLATE = r"""<!doctype html>
             ? ` · puentes ${run[13].length} (${run[13].reduce((total, gap) => total + gap[1] - gap[0], 0).toFixed(2)}s)`
             : "";
           candidateDetail.textContent = `${formatReasons(run[4])}${instantaneous}${bridgeSummary} · duración ${run[5].toFixed(2)}s (mín. ${REPORT.candidatePolicy.minimumDurationSeconds.toFixed(2)}s) · cobertura ${(run[6] * 100).toFixed(1)}% (${run[11]}/${run[12]}, mín. ${(REPORT.candidatePolicy.minimumFaceCoverage * 100).toFixed(1)}%) · hueco máx. ${run[7].toFixed(3)}s (límite ${REPORT.candidatePolicy.maximumFaceGapSeconds.toFixed(3)}s)`;
+          candidateDetail.textContent += speakerContextText(run[0], run[1], run[3], run[4]);
           if (evidence.syncDecision) {
             const sync = evidence.syncDecision;
             segmentDecision.classList.remove("keep", "rejected", "uncertain");
@@ -593,9 +619,9 @@ _REPORT_TEMPLATE = r"""<!doctype html>
         timelineContext.fillStyle = item.status === "candidate" ? "#42c68a" : item.status === "uncertain" ? "#9aa7b8" : "#f06a6a";
         timelineContext.fillRect(x(item.source_start_seconds), top + plotHeight - 25, x(item.source_end_seconds) - x(item.source_start_seconds), 7);
       }
-      timelineContext.strokeStyle = "#353c46";
+      timelineContext.strokeStyle = palette.getPropertyValue("--line").trim();
       timelineContext.lineWidth = 1;
-      timelineContext.fillStyle = "#a7b0bc";
+      timelineContext.fillStyle = muted;
       timelineContext.font = "12px ui-sans-serif, sans-serif";
       timelineContext.textAlign = "right";
       timelineContext.textBaseline = "middle";
@@ -635,13 +661,13 @@ _REPORT_TEMPLATE = r"""<!doctype html>
         timelineContext.fillRect(x(boundary) - 1, top, 2, plotHeight);
       }
       const clampedTime = Math.max(REPORT.interval.start, Math.min(REPORT.interval.end, sourceTime));
-      timelineContext.strokeStyle = "#f3f5f7";
+      timelineContext.strokeStyle = palette.getPropertyValue("--text").trim();
       timelineContext.lineWidth = 1.5;
       timelineContext.beginPath();
       timelineContext.moveTo(x(clampedTime), top);
       timelineContext.lineTo(x(clampedTime), top + plotHeight);
       timelineContext.stroke();
-      timelineContext.fillStyle = "#a7b0bc";
+      timelineContext.fillStyle = muted;
       timelineContext.textAlign = "left";
       timelineContext.textBaseline = "top";
       timelineContext.fillText(formatTime(REPORT.interval.start), left, height - bottom + 8);
@@ -759,6 +785,7 @@ _REPORT_TEMPLATE = r"""<!doctype html>
           ? ""
           : ` · cobertura ${(decision.coverage * 100).toFixed(1)}% (${decision.observedCount}/${decision.expectedCount}) · hueco máx. ${decision.maximumGap.toFixed(3)}s${decision.bridgedGaps.length ? ` · puentes ${decision.bridgedGaps.map(gap => `${formatTime(gap[0])}–${formatTime(gap[1])}`).join(", ")}` : ""}`;
         evidence.textContent = `${formatReasons(decision.reasons)}${metrics}${decision.visualMetrics ? ` · ${visualMetricsText(decision.visualMetrics)}` : ""}`;
+        evidence.textContent += speakerContextText(decision.start, decision.end, decision.faceId, decision.reasons);
         row.append(primary, interval, evidence);
         row.addEventListener("click", () => {
           video.currentTime = decision.start;
@@ -916,11 +943,14 @@ def render_active_speaker_report(
     overwrite: bool = False,
     synchronization: SynchronizationResult | None = None,
     visual_filter: VisualResult | None = None,
+    relative_video_url: bool = False,
+    light_theme: bool = False,
+    video_name: str | None = None,
 ) -> Path:
     """Render a browser-based diagnostic report beside an unchanged source video.
 
-    The report contains the analysis data and UI code in one HTML file. It references the original
-    local video through a file URL instead of copying or re-encoding media. Playback time drives
+    The report contains the analysis data and UI code in one HTML file. By default it references
+    the original local video through a file URL. Playback time drives
     face boxes, raw head-pose and quality evidence, raw-score windows, VAD state, audio-repair
     markers, scene-cut boundaries, and the chart cursor. The largest raw score during a
     non-rejected speech interval is labelled only as a ``top candidate``. Pose and quality remain
@@ -943,6 +973,12 @@ def render_active_speaker_report(
     visual_filter
         Optional geometry selection after structural/sync decisions. Raw evidence, thresholds,
         tolerated gaps and visual trimming remain inspectable alongside upstream decisions.
+    relative_video_url
+        Use a sibling video URL for playback when the report and video are served together.
+    light_theme
+        Render the report with the light viewer palette.
+    video_name
+        Display name to use when the source is stored under a temporary filename.
 
     Returns
     -------
@@ -969,13 +1005,16 @@ def render_active_speaker_report(
 
     source_path = _validate_source_path(sequence.source.path)
     path = _validate_output_path(output_path, overwrite=overwrite)
-    payload = _build_report_payload(sequence, result, source_path=source_path)
+    name = source_path.name if video_name is None else video_name
+    video_url = quote(source_path.name) if relative_video_url else source_path.as_uri()
+    payload = _build_report_payload(sequence, result, video_name=name, video_url=video_url)
     payload["synchronization"] = None if synchronization is None else asdict(synchronization)
     payload["visualFilter"] = None if visual_filter is None else asdict(visual_filter)
-    report_title = f"TalkingFaceKit active speaker report · {source_path.name}"
-    report_html = _REPORT_TEMPLATE.replace("__REPORT_TITLE__", html.escape(report_title)).replace(
-        "__REPORT_DATA__",
-        _json_for_script(payload),
+    report_title = f"TalkingFaceKit active speaker report · {name}"
+    report_html = (
+        _REPORT_TEMPLATE.replace("__REPORT_THEME__", "light" if light_theme else "dark")
+        .replace("__REPORT_DATA__", _json_for_script(payload))
+        .replace("__REPORT_TITLE__", html.escape(report_title), 1)
     )
 
     temporary_path: Path | None = None
@@ -1004,7 +1043,8 @@ def _build_report_payload(
     sequence: TalkingFaceSequence,
     result: ActiveSpeakerResult,
     *,
-    source_path: Path,
+    video_name: str,
+    video_url: str,
 ) -> dict[str, object]:
     interval_end_seconds = _resolve_interval_end(sequence, result)
     grouped_faces: dict[float, list[list[int | float]]] = defaultdict(list)
@@ -1025,14 +1065,6 @@ def _build_report_payload(
     face_frames = [
         [_rounded(timestamp), sorted(faces, key=lambda face: int(face[0]))]
         for timestamp, faces in sorted(grouped_faces.items())
-    ]
-    score_windows = [
-        [
-            _rounded(window.source_start_seconds),
-            _rounded(window.source_end_seconds),
-            [[face_id, _rounded(score)] for face_id, score in sorted(window.raw_scores.items())],
-        ]
-        for window in sorted(result.score_windows, key=lambda item: item.source_start_seconds)
     ]
     speech_intervals = [
         [
@@ -1101,8 +1133,8 @@ def _build_report_payload(
     ]
     return {
         "video": {
-            "name": source_path.name,
-            "url": source_path.as_uri(),
+            "name": video_name,
+            "url": video_url,
             "width": sequence.source.metadata.width,
             "height": sequence.source.metadata.height,
         },
@@ -1113,7 +1145,8 @@ def _build_report_payload(
         "faceFrameTolerance": max(0.025, 0.75 / result.provenance.video_sample_rate_hz),
         "faceIds": sorted(face_ids),
         "faceFrames": face_frames,
-        "scoreWindows": score_windows,
+        "scoreWindows": _score_window_rows(result.score_windows),
+        "contextScoreWindows": _score_window_rows(result.context_score_windows),
         "speechIntervals": speech_intervals,
         "preliminarySegments": preliminary_segments,
         "candidatePolicy": {
@@ -1122,6 +1155,7 @@ def _build_report_payload(
             "maximumFaceGapSeconds": _rounded(result.candidate_policy.maximum_face_gap_seconds),
         },
         "candidateRuns": candidate_runs,
+        "minimumRawScore": result.candidate_policy.minimum_raw_score,
         "shotBoundaries": shot_boundaries,
         "repairs": repairs,
         "issues": list(result.issues),
@@ -1130,6 +1164,17 @@ def _build_report_payload(
             "version": result.provenance.backend_version,
         },
     }
+
+
+def _score_window_rows(windows: tuple[ActiveSpeakerScoreWindow, ...]) -> list[list[object]]:
+    return [
+        [
+            _rounded(window.source_start_seconds),
+            _rounded(window.source_end_seconds),
+            [[face_id, _rounded(score)] for face_id, score in sorted(window.raw_scores.items())],
+        ]
+        for window in sorted(windows, key=lambda item: item.source_start_seconds)
+    ]
 
 
 def _resolve_interval_end(

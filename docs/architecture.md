@@ -283,17 +283,18 @@ the FLAME estimate. Fitting refuses a result that already contains GNM parameter
 `render_face_mesh_html(..., source_video=...)` adds an offline side-by-side comparison without
 changing the standalone 3D animation path. `_video_mesh` owns its serializer and HTML controller;
 the renderer remains tracker-independent and accepts the same `FaceMeshTrack`. The original local
-video is referenced by file URL, never copied or decoded in rendering. A local file picker can
-rebind the same original when a browser refuses direct loading; no file is uploaded.
+video is referenced by file URL. `relative_video_url=True` makes the reference relative to the
+generated HTML document so both files can be served over HTTP from the same directory tree.
+Rendering never copies or decodes the video.
 
 The video's presented-frame `mediaTime` drives frame selection through `requestVideoFrameCallback`,
 with currentTime-based animation-frame/timeupdate fallbacks. A binary search selects the latest
 mesh PTS at or before that source time, without nominal-FPS conversion or a second playback clock.
 An explicit `video_time_offset_seconds` maps source PTS = browser media time + offset, zero by
 default; the renderer does not infer that mapping or verify video identity. Missing rows hide the
-mesh rather than displaying the last available geometry. Source index, mesh PTS and video source
-time remain visible. Seeking and frame buttons use stored PTS, and playback stops at the last
-sampled PTS. This is visual comparison, not a pixel-accurate overlay or an A/V sync measurement.
+mesh rather than displaying the last available geometry. The current source index and mesh PTS
+remain visible. The native video controls provide the seek bar, while the frame buttons step by
+stored PTS. Playback stops at the last sampled PTS.
 
 Plotly is initialized once with one topology, then only the active vertex coordinates are updated.
 The controller serializes asynchronous updates and retains the latest pending frame; slow rendering
@@ -306,6 +307,25 @@ Generated metadata is escaped for inline JSON, user text is HTML-escaped, and ou
 atomic with explicit overwrite. Controller regressions run in Node with a simulated DOM/media clock,
 covering irregular PTS, source offsets, missing rows and seeking; these tests do not substitute for
 interactive browser/rendering QA.
+
+The local browser example stays outside the package. Its loopback server streams uploads to a
+temporary directory, delegates selection and dataset export to the public API, and serves the
+exported clip with byte ranges for native playback. It generates each mesh HTML when opened and
+maps the clip's clock back to source PTS with the segment start. The summary gives final decisions
+precedence over preliminary evidence and identifies gaps with no recorded decision.
+The browser enumerates dropped directories recursively and submits each video through the same
+single-file endpoint in sequence. A video failure is displayed with its path and the remaining
+videos still run. The viewer starts with a 0.5-second minimum for candidate and visual policies.
+Selection controls override the preset in memory for the submitted batch. Blank fields use the
+preset values. Automatic viewer selection uses 0.25-second active-speaker score windows. The
+maximum pause control sets the speaker and speech gap limit, initially zero seconds. Face
+coverage uses the preset. Each successful analysis keeps the
+uploaded source in the temporary run directory for the light diagnostic report and native seeking.
+The launcher opens a free loopback port and serves a page marked by that server. The page uses
+its response to show the effective duration, raw-score threshold, and requested mesh model.
+Timed exclusions in the viewer end at the declared primary video stream end when it is known.
+Selecting GNM fits the existing GNM decoder to the selected clip's FLAME landmarks when opening
+the mesh. Its HTML is cached separately from the FLAME mesh in the temporary run directory.
 
 ### Existing analysis contracts
 
@@ -537,7 +557,9 @@ is uncertain. Resolution is measured in the original source, never after model-i
 One measurement supports at most one grid period after its source timestamp, shortened by the next
 measurement and the input interval end. Missing time has explicit uncertain windows; no pose is
 interpolated or extrapolated across long gaps. A failed gap up to 0.20 seconds can be bridged only
-between passing evidence within one upstream interval. Leading/trailing failures are trimmed.
+between passing evidence within one upstream interval. An otherwise continuous passing run can
+retain up to one sample period of missing evidence at either edge when it still satisfies both
+coverage thresholds. Measured failures and larger gaps at either edge are trimmed.
 Retained runs require two seconds, at least 90% time with valid box/pose evidence, and at least
 90% time passing all visual checks. This prevents repeated short failures from bypassing policy.
 Unmeasured and failed time remain excluded from those fractions even when tolerated. Sustained
@@ -769,7 +791,8 @@ immutable `DeepTalkShotBoundary` with its source timestamp.
 
 The policy splits score windows at active VAD and scene-cut boundaries and rejects regions with no
 speech, no visible face, simultaneous faces, changing face identity, or a non-positive raw score. A
-missing score for one visible face is uncertain. One visible identity with a positive raw score is
+missing score for one visible face is uncertain. One visible identity with a score above the raw
+speaker threshold (zero by default) is
 only a `candidate`; it is not accepted until later stages pass. These preliminary decisions and raw
 scores are immutable instantaneous evidence.
 
@@ -794,6 +817,11 @@ calibrated-score, pose, quality, and synchronization decisions. Every stage reta
 raw evidence so its thresholds can be replaced after evaluation without rewriting or hiding backend
 output.
 
+Score windows default to one second and `AnalysisConfig.speaker_window_seconds` can shorten them.
+Subsecond scoring also evaluates complete one-second windows from the same media buffer. A run
+shorter than one second is rejected when these windows cover it and every same-face score is
+non-positive. Missing context keeps the fine-window decision. Reports retain the rejection reason
+and the context scores alongside the original scores.
 The stored window bounds are consecutive, but DeepTalk 0.3.1 internally uses an inclusive end for
 video while audio remains half-open. A video frame exactly on a boundary may therefore contribute
 to both adjacent backend evaluations; the adapter does not distort timestamps to conceal this.

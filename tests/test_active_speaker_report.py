@@ -1,6 +1,7 @@
 import json
 import shutil
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -286,6 +287,26 @@ def test_requires_explicit_overwrite_and_replaces_only_after_rendering(tmp_path:
         overwrite=True,
     )
     assert "const REPORT" in output_path.read_text(encoding="utf-8")
+
+
+def test_report_includes_negative_context_evidence(tmp_path: Path) -> None:
+    source = tmp_path / "source.mp4"
+    source.touch()
+    result = make_result()
+    run = replace(
+        result.candidate_runs[0], status="rejected", reason_codes=("non_positive_speaker_context",)
+    )
+    result = replace(
+        result,
+        candidate_runs=(run,),
+        context_score_windows=(DeepTalkScoreWindow(0.5, 1.5, {2: -0.4}),),
+    )
+    report = render_active_speaker_report(make_sequence(source), result, tmp_path / "report.html")
+    payload = extract_report_payload(report.read_text(encoding="utf-8"))
+
+    assert payload["contextScoreWindows"] == [[0.5, 1.5, [[2, -0.4]]]]
+    assert isinstance(payload["candidateRuns"], list)
+    assert payload["candidateRuns"][0][4] == ["non_positive_speaker_context"]
 
 
 @pytest.mark.parametrize(

@@ -166,6 +166,21 @@ def test_splits_score_windows_at_speech_bounds_and_marks_a_candidate() -> None:
     assert segments[1].raw_score == 1.25
 
 
+def test_preliminary_score_must_exceed_requested_threshold() -> None:
+    result = make_result(faces=(make_face(0.3, 7),), raw_scores={7: 0.5})
+    result = replace(result, candidate_policy=DeepTalkCandidatePolicy(minimum_raw_score=0.5))
+    decision = build_preliminary_segments(result)[1]
+    assert decision.status == "rejected"
+    assert decision.raw_score == 0.5
+    assert decision.reason_codes == ("active_speaker_score_below_threshold",)
+    assert (
+        build_preliminary_segments(
+            replace(result, candidate_policy=DeepTalkCandidatePolicy(minimum_raw_score=0.49))
+        )[1].status
+        == "candidate"
+    )
+
+
 def test_rejects_speech_without_a_visible_face() -> None:
     segments = build_preliminary_segments(make_result(faces=(), raw_scores={}))
 
@@ -589,6 +604,39 @@ def test_rejects_a_candidate_run_that_is_too_short() -> None:
 
     assert run.status == "rejected"
     assert run.reason_codes == ("candidate_too_short",)
+
+
+@pytest.mark.parametrize(
+    ("end_seconds", "context_scores", "expected_reason"),
+    [
+        (1.25, (-0.05, -0.4), "non_positive_speaker_context"),
+        (1.25, (-0.05, 0.1), "structural_policy_passed"),
+        (1.25, (-0.05, None), "structural_policy_passed"),
+        (1.25, (-0.05,), "structural_policy_passed"),
+        (1.75, (-0.05, -0.4), "structural_policy_passed"),
+    ],
+)
+def test_short_run_requires_full_negative_context_for_rejection(
+    end_seconds: float, context_scores: tuple[float | None, ...], expected_reason: str
+) -> None:
+    result = make_run_result(
+        observations=tuple(make_face(index / 25, 7) for index in range(50)),
+        segments=(make_candidate_segment(0.5, end_seconds),),
+    )
+    result = replace(
+        result,
+        context_score_windows=tuple(
+            DeepTalkScoreWindow(index, index + 1, {7: score} if score is not None else {8: -0.4})
+            for index, score in enumerate(context_scores)
+        ),
+    )
+    (run,) = build_candidate_runs(result, DeepTalkCandidatePolicy(minimum_duration_seconds=0.5))
+
+    assert run.reason_codes == (expected_reason,)
+    assert run.status == (
+        "candidate" if expected_reason == "structural_policy_passed" else "rejected"
+    )
+    assert (run.source_start_seconds, run.source_end_seconds) == (0.5, end_seconds)
 
 
 def test_rejects_insufficient_face_coverage() -> None:

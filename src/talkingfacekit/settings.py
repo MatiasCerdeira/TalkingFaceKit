@@ -184,7 +184,8 @@ def resolve_analysis_config(
             from talkingfacekit.integrations.model_assets import SYNCNET, require_model
 
             syncnet = require_model(SYNCNET)
-    return AnalysisConfig(
+    return replace(
+        base,
         candidate_policy=policy,
         visual_policy=visual,
         syncnet_model=syncnet,

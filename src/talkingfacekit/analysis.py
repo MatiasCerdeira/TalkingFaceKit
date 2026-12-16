@@ -36,6 +36,8 @@ class AnalysisConfig:
         Construction normalizes the path; loading and hash verification occur during analysis.
     synchronization_policy
         A/V offset and confidence thresholds. Custom limits require ``syncnet_model``.
+    speaker_window_seconds
+        Active-speaker score window length, from 0.25 to 1 second on the source timeline.
 
     Notes
     -----
@@ -47,6 +49,7 @@ class AnalysisConfig:
     visual_policy: VisualPolicy | None = None
     syncnet_model: Path | None = None
     synchronization_policy: SynchronizationPolicy = field(default_factory=SynchronizationPolicy)
+    speaker_window_seconds: float = 1.0
 
     def __post_init__(self) -> None:
         """Validate stage configuration without accessing files or optional frameworks."""
@@ -56,6 +59,11 @@ class AnalysisConfig:
             raise TypeError("visual_policy must be a VisualPolicy or None")
         if not isinstance(self.synchronization_policy, SynchronizationPolicy):
             raise TypeError("synchronization_policy must be a SynchronizationPolicy")
+        if (
+            isinstance(self.speaker_window_seconds, bool)
+            or not 0.25 <= self.speaker_window_seconds <= 1
+        ):
+            raise ValueError("speaker_window_seconds must be between 0.25 and 1.0")
         if self.syncnet_model is not None:
             object.__setattr__(self, "syncnet_model", Path(self.syncnet_model))
         elif self.synchronization_policy != SynchronizationPolicy():

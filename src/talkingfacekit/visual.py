@@ -30,7 +30,7 @@ class VisualPolicy:
         Maximum box area outside the source image divided by original box area, in ``[0, 1]``.
     maximum_bad_gap_seconds
         Maximum brief failure or missing-evidence gap between passing observations to retain.
-        Leading/trailing failures and gaps across upstream intervals are never bridged.
+        At an interval edge, only missing evidence up to one sample period may be retained.
     minimum_duration_seconds
         Minimum duration after visual trimming, in source seconds.
     minimum_observed_fraction
@@ -326,7 +326,9 @@ def assess_visual_suitability(
         )
         windows.extend(_raw_regions(cells, interval.face_id))
         decisions.extend(
-            _temporal_decisions(cells, interval.face_id, image_width, image_height, resolved)
+            _temporal_decisions(
+                cells, interval.face_id, image_width, image_height, resolved, period
+            )
         )
     return VisualResult(
         resolved, tuple(windows), tuple(decisions), image_width, image_height, video_sample_rate_hz
@@ -459,7 +461,7 @@ def _metrics(cells: list[_Cell], width: int, height: int) -> VisualMetrics:
 
 
 def _temporal_decisions(
-    cells: list[_Cell], face_id: int, width: int, height: int, policy: VisualPolicy
+    cells: list[_Cell], face_id: int, width: int, height: int, policy: VisualPolicy, period: float
 ) -> list[VisualDecision]:
     retained = [not cell.reasons for cell in cells]
     tolerated: list[tuple[float, float]] = []
@@ -511,7 +513,53 @@ def _temporal_decisions(
             VisualDecision(group[0].start, group[-1].end, face_id, status, reasons, metrics, gaps)
         )
         first = end
-    return decisions
+    return _retain_sampling_edges(cells, decisions, width, height, policy, period)
+
+
+def _retain_sampling_edges(
+    cells: list[_Cell],
+    decisions: list[VisualDecision],
+    width: int,
+    height: int,
+    policy: VisualPolicy,
+    period: float,
+) -> list[VisualDecision]:
+    if len(decisions) < 2:
+        return decisions
+
+    def missing_sample(item: VisualDecision) -> bool:
+        return (
+            item.reason_codes == ("visual_face_evidence_missing",)
+            and item.source_end_seconds - item.source_start_seconds
+            <= min(period, policy.maximum_bad_gap_seconds) + _EPSILON
+        )
+
+    first, last = decisions[0], decisions[-1]
+    edges = tuple(item for item in (first, last) if missing_sample(item))
+    if not edges or len(decisions) != len(edges) + 1:
+        return decisions
+    retained = decisions[int(missing_sample(first))]
+    if retained.status != "candidate":
+        return decisions
+    metrics = _metrics(cells, width, height)
+    if (
+        metrics.observed_fraction + _EPSILON < policy.minimum_observed_fraction
+        or metrics.passing_fraction + _EPSILON < policy.minimum_passing_fraction
+    ):
+        return decisions
+    gaps = ((item.source_start_seconds, item.source_end_seconds) for item in edges)
+    return [
+        replace(
+            retained,
+            source_start_seconds=first.source_start_seconds,
+            source_end_seconds=last.source_end_seconds,
+            reason_codes=tuple(
+                dict.fromkeys((*retained.reason_codes, "brief_visual_gap_tolerated"))
+            ),
+            metrics=metrics,
+            tolerated_gap_intervals=tuple(sorted((*retained.tolerated_gap_intervals, *gaps))),
+        )
+    ]
 
 
 def _validate_bounds(start: float, end: float, face_id: int) -> None:

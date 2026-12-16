@@ -20,6 +20,7 @@ const elements = new Map();
 const get = id => {if(!elements.has(id)) elements.set(id,new Element()); return elements.get(id);};
 const source = fs.readFileSync(process.argv[2], 'utf8');
 const context = vm.createContext({document:{getElementById:get,createElement:()=>new Element()},
+  getComputedStyle:()=>({getPropertyValue:()=>"#222"}),
   window:{devicePixelRatio:1,addEventListener() {},requestAnimationFrame() {}}});
 vm.runInContext(source.match(/<script>([\s\S]*?)<\/script>/)[1],context);
 assert.equal(get('sync-panel').hidden, false);

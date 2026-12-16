@@ -9,6 +9,7 @@ import re
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any, cast
+from urllib.parse import quote
 
 import numpy as np
 
@@ -25,6 +26,7 @@ def render_video_mesh_html(
     depth_scale: float,
     overwrite: bool,
     video_time_offset_seconds: float,
+    relative_video_url: bool,
 ) -> Path:
     """Write a comparison document after the public renderer validates common options."""
     source = source_video.expanduser().resolve()
@@ -41,9 +43,15 @@ def render_video_mesh_html(
     first_available = int(np.flatnonzero(mesh.detected)[0])
     trace = _mesh_trace(mesh.vertices[first_available], mesh.triangles, depth_scale=depth_scale)
     trace["visible"] = False
+    trace["color"] = "#af8e77"
     ranges = _axis_ranges(mesh, depth_scale=depth_scale)
+    video_url = (
+        quote(Path(os.path.relpath(source, output_path.parent.resolve())).as_posix())
+        if relative_video_url
+        else source.as_uri()
+    )
     payload = {
-        "videoUrl": source.as_uri(),
+        "videoUrl": video_url,
         "videoName": source.name,
         "times": mesh.timestamps_seconds.tolist(),
         "indices": mesh.frame_indices.tolist(),
@@ -56,12 +64,12 @@ def render_video_mesh_html(
         "videoOffset": video_time_offset_seconds,
         "trace": trace,
         "layout": {
-            "paper_bgcolor": "#11151c",
-            "font": {"color": "#e8edf4"},
+            "paper_bgcolor": "#eee8df",
+            "font": {"color": "#352b24"},
             "margin": {"l": 0, "r": 0, "t": 0, "b": 0},
             "uirevision": "mesh-comparison",
             "scene": {
-                "bgcolor": "#11151c",
+                "bgcolor": "#eee8df",
                 "aspectmode": "data",
                 "camera": {"up": {"x": 0, "y": 1, "z": 0}, "eye": {"x": 0.45, "y": 0.05, "z": 1.8}},
                 "xaxis": _hidden_axis(ranges[0]),

@@ -74,9 +74,25 @@ def test_comparison_preserves_binary_vertices_timestamps_and_single_topology(
     assert data["trace"]["i"] == [0] and data["trace"]["j"] == [1] and data["trace"]["k"] == [2]
     assert data["trace"]["visible"] is False
     assert "<video" in document
+    assert 'type="range"' not in document
+    assert 'type="file"' not in document
     assert "requestVideoFrameCallback" in document
     assert "/* offline Plotly fixture */" in document
     assert "__TFK_" not in document
+
+
+def test_comparison_can_reference_video_relative_to_the_html(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    render_comparison(tmp_path, monkeypatch)
+    video = tmp_path / "a clip #1.mp4"
+    video.touch()
+    folder = tmp_path / "viewer"
+    folder.mkdir()
+    document = render_face_mesh_html(
+        comparison_mesh(), folder / "mesh.html", source_video=video, relative_video_url=True
+    ).read_text(encoding="utf-8")
+    assert '"videoUrl":"../a%20clip%20%231.mp4"' in document
 
 
 def test_comparison_escapes_title_and_source_name_without_replacing_payload_tokens(

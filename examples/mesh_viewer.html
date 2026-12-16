@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TalkingFaceKit · Visualizador</title>
+<style>
+  :root { color-scheme:light; font:15px/1.5 system-ui,sans-serif; color:#352b24; background:#f7f5f0; }
+  main { max-width:960px; margin:auto; padding:clamp(20px,5vw,56px); }
+  h1 { margin:0 0 24px; font-size:clamp(30px,5vw,46px); line-height:1.1; letter-spacing:-.045em; }
+  h2 { margin:0 0 6px; font-size:20px; letter-spacing:-.02em; overflow-wrap:anywhere; }
+  p { margin:0; } section { margin-top:24px; }
+  .options { min-width:0; margin:0 0 14px; padding:12px 16px 14px; border:1px solid #ded6ca; border-radius:12px; }
+  .options legend { padding:0 6px; font-weight:650; }
+  .option-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr)); gap:12px 16px; }
+  .option-control { position:relative; display:flex; flex-direction:column; gap:4px; }
+  .options label { font-weight:600; font-size:14px; cursor:help; text-decoration:underline dotted #a68d78; text-underline-offset:3px; }
+  .option-control .option-tip {
+    position:absolute; z-index:2; bottom:calc(100% + 5px); inset-inline:0; visibility:hidden;
+    padding:7px 9px; border-radius:8px; background:#493529; color:#fffdfa; font-size:13px; line-height:1.4;
+  }
+  .option-control:is(:hover,:focus-within) .option-tip { visibility:visible; }
+  .options input,.options select { box-sizing:border-box; width:100%; min-height:38px; padding:6px 9px; border:1px solid #cbbbab; border-radius:8px; background:#fffdfa; color:inherit; font:inherit; font-weight:400; }
+  .option-control > :is(input,select) { margin-top:auto; }
+  .options input:disabled,.options select:disabled { opacity:.62; }
+  .options input:focus-visible,.options select:focus-visible { outline:2px solid #71513b; outline-offset:2px; }
+  .options p { margin-top:10px; }
+  #drop { display:grid; place-items:center; position:relative; text-align:center; min-height:104px; padding:12px; background:#fffdfa; border:1px dashed #a68d78; border-radius:14px; font-size:17px; font-weight:600; cursor:pointer; }
+  #drop input { position:absolute; width:1px; height:1px; opacity:0; }
+  #drop:focus-within,a:focus-visible,summary:focus-visible { outline:2px solid #71513b; outline-offset:3px; }
+  #drop:hover,#drop.active { background:#eee8df; }
+  #drop[aria-busy=true] { cursor:wait; }
+  #state:not(:empty) { margin-top:12px; overflow-wrap:anywhere; }
+  [role=alert] { color:#922f25; }
+  article,details { background:#fffdfa; border:1px solid #ded6ca; border-radius:12px; }
+  details { margin-top:16px; }
+  article { padding:15px 17px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px 18px; margin-top:8px; }
+  article > div:first-child { flex:1 1 420px; }
+  .meta { color:#68594d; font-size:14px; margin-top:3px; overflow-wrap:anywhere; }
+  .actions { display:flex; flex-wrap:wrap; gap:8px; }
+  section > .actions { margin-top:12px; }
+  .actions a { padding:7px 11px; border:1px solid #71513b; border-radius:8px; color:#493529; text-decoration:none; font-weight:600; }
+  .actions a:hover { background:#eee8df; }
+  .actions .download { background:#71513b; color:#fffdfa; }
+  .actions .download:hover { background:#5a402e; }
+  summary { padding:12px 17px; font-weight:600; cursor:pointer; }
+  ul { list-style:none; margin:0; padding:0 17px; }
+  li { padding:8px 0; border-top:1px solid #ebe5dc; overflow-wrap:anywhere; }
+  strong { font-variant-numeric:tabular-nums; }
+</style>
+</head>
+<body data-viewer-server="__TFK_VIEWER_SERVER__">
+<main>
+  <h1>TalkingFaceKit · Visualizador</h1>
+  <fieldset class="options" id="options">
+    <legend>Configuración para los próximos videos</legend>
+    <div class="option-grid">
+      <div class="option-control">
+        <label for="minimum_duration_seconds">Duración mínima (s)</label>
+        <input id="minimum_duration_seconds" type="number" step="any" min="0" value="0.5" aria-describedby="duration-tip">
+        <span id="duration-tip" class="option-tip" role="tooltip">El tramo se descarta si dura menos que este valor.</span>
+      </div>
+      <div class="option-control">
+        <label for="minimum_raw_score">Umbral de hablante (ASD)</label>
+        <input id="minimum_raw_score" type="number" step="any" min="0" value="0" aria-describedby="score-tip">
+        <span id="score-tip" class="option-tip" role="tooltip">El puntaje del rostro debe superar este valor para considerarlo hablante.</span>
+      </div>
+      <div class="option-control">
+        <label for="maximum_bridge_gap_seconds">Pausa máxima (s)</label>
+        <input id="maximum_bridge_gap_seconds" type="number" step="any" min="0" value="0" aria-describedby="pause-tip">
+        <span id="pause-tip" class="option-tip" role="tooltip">Si la pausa supera este tiempo, el clip se corta y la pausa queda afuera.</span>
+      </div>
+      <div class="option-control">
+        <label for="maximum_face_gap_seconds">Hueco facial máximo (s)</label>
+        <input id="maximum_face_gap_seconds" type="number" step="any" min="0" value="0.2" aria-describedby="face-gap-tip">
+        <span id="face-gap-tip" class="option-tip" role="tooltip">Se descarta el tramo si el mismo rostro queda sin detectar durante más de este tiempo seguido.</span>
+      </div>
+      <div class="option-control">
+        <label for="visual_filter">Filtro de pose y encuadre</label>
+        <select id="visual_filter" aria-describedby="visual-tip"><option value="on">Activado</option><option value="off">Desactivado</option></select>
+        <span id="visual-tip" class="option-tip" role="tooltip">Al activarlo, se aplican los límites de pose, tamaño y encuadre del rostro.</span>
+      </div>
+      <div class="option-control">
+        <label for="maximum_absolute_yaw_degrees">Giro lateral máximo (°)</label>
+        <input id="maximum_absolute_yaw_degrees" type="number" step="any" min="0" max="180" value="70" aria-describedby="yaw-tip">
+        <span id="yaw-tip" class="option-tip" role="tooltip">Giro máximo de la cabeza hacia cada lado que admite el filtro visual.</span>
+      </div>
+      <div class="option-control">
+        <label for="minimum_face_size_pixels">Tamaño mínimo del rostro (px)</label>
+        <input id="minimum_face_size_pixels" type="number" step="any" min="0" value="64" aria-describedby="face-size-tip">
+        <span id="face-size-tip" class="option-tip" role="tooltip">Tamaño mínimo del rostro en píxeles para pasar el filtro visual.</span>
+      </div>
+      <div class="option-control">
+        <label for="mesh_model">Modelo de malla</label>
+        <select id="mesh_model" aria-describedby="mesh-tip"><option value="flame">FLAME</option><option id="gnm-option" value="gnm">GNM Head</option></select>
+        <span id="mesh-tip" class="option-tip" role="tooltip">Elegí qué malla se genera cuando abrís el clip.</span>
+      </div>
+    </div>
+    <p class="meta" id="policy-help">Los casilleros vacíos usan el preset. Estos ajustes se aplican a la carga actual.</p>
+    <p class="meta" id="gnm-help" hidden>Para habilitar GNM, colocá sus archivos de modelo y landmarks en <code>models/gnm/</code> y el embedding de SMIRK en <code>models/smirk/</code>.</p>
+  </fieldset>
+  <label id="drop">Arrastrá videos o una carpeta<input id="video" type="file" accept="video/*" multiple aria-label="Cargar videos para analizar"></label>
+  <p id="state" role="status"></p>
+  <div id="results" hidden></div>
+</main>
+<script id="viewer-defaults" type="application/json">__TFK_VIEWER_DEFAULTS__</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const drop = $("drop"), input = $("video"), state = $("state");
+const options_panel = $("options"), visual_filter = $("visual_filter"), mesh_model = $("mesh_model");
+const number_keys = ["minimum_duration_seconds", "minimum_raw_score", "maximum_bridge_gap_seconds",
+  "maximum_face_gap_seconds", "maximum_absolute_yaw_degrees", "minimum_face_size_pixels"];
+const visual_keys = ["maximum_absolute_yaw_degrees", "minimum_face_size_pixels"];
+const start_command = "uv run python visualizador.py";
+const reasons = {
+  no_speech:"Sin habla", no_visible_face:"Sin rostro visible", multiple_visible_faces:"Varios rostros visibles",
+  face_identity_changed:"Cambio de rostro", no_active_speaker_score:"Sin score de hablante",
+  non_positive_active_speaker_score:"Score de hablante no positivo", candidate_too_short:"Duración insuficiente",
+  active_speaker_score_below_threshold:"El puntaje de hablante no supera el umbral",
+  non_positive_speaker_context:"El contexto de 1 s contradice al candidato breve",
+  insufficient_face_coverage:"Cobertura de rostro insuficiente", unstable_face_visibility:"Visibilidad del rostro inestable",
+  structural_policy_passed:"Duración, cobertura y estabilidad aprobadas", visual_policy_passed:"Filtro visual aprobado",
+  head_yaw_exceeded:"Giro lateral fuera de tolerancia", head_pitch_exceeded:"Inclinación vertical fuera de tolerancia",
+  head_roll_exceeded:"Inclinación lateral fuera de tolerancia", face_too_small_pixels:"Resolución del rostro insuficiente",
+  face_too_small_relative:"Rostro pequeño en el encuadre", face_clipped:"Rostro recortado por el borde",
+  visual_pose_unavailable:"Pose sin medición", visual_face_evidence_missing:"Sin observaciones visuales",
+  visual_evidence_insufficient:"Evidencia visual insuficiente", visual_passing_fraction_insufficient:"Tiempo insuficiente dentro de tolerancia visual",
+  visual_segment_too_short:"Tramo visual demasiado corto", brief_visual_gap_tolerated:"Interrupción visual breve tolerada",
+  audio_video_offset:"Desfase audiovisual", synchronization_passed:"Sincronía verificada",
+  synchronization_not_verified:"Sincronía sin verificar", no_evidence:"Sin evidencia de análisis", no_final_decision:"Sin decisión final"
+};
+const format = (value, digits = 3) => value.toLocaleString("es-AR", {maximumFractionDigits:digits});
+const range = item => `${format(item.start_seconds)}–${format(item.end_seconds)} s`;
+const percent = value => `${format(value * 100, 1)} %`;
+const labels = codes => codes.map(code => reasons[code] || code.replaceAll("_", " ")).join(" · ");
+const clip_count = count => `${count} ${count === 1 ? "clip exportado" : "clips exportados"}`;
+function element(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+function render(data) {
+  const count = data.clips.length;
+  const minimum_seconds = data.applied_min_duration_seconds ?? null;
+  const result = element("section");
+  const count_label = clip_count(count) +
+    (count === data.selected_count ? "" : ` · ${data.selected_count} seleccionados`) +
+    (minimum_seconds === null ? "" : ` · Mín. ${format(minimum_seconds)} s`) +
+    ` · ASD > ${format(data.applied_min_raw_score)}`;
+  result.append(element("h2", data.name), element("p", count_label, "meta"));
+  const stem = data.name.split("/").at(-1).replace(/\.[^.]+$/, "");
+  data.clips.forEach((clip, i) => {
+    const details = element("div"), actions = element("div", "", "actions");
+    const metrics = [];
+    if (clip.asd_score != null) metrics.push(`Score ASD del candidato ${format(clip.asd_score)}`);
+    if (clip.face_coverage != null) metrics.push(`Cobertura del candidato ${percent(clip.face_coverage)}`);
+    if (clip.visual_passing != null) metrics.push(`Tolerancia visual ${percent(clip.visual_passing)}`);
+    if (clip.max_pose) metrics.push(`Giro/inclinación máximos ${clip.max_pose.map(v => `${format(v, 1)}°`).join(" / ")}`);
+    if (clip.min_face_size != null) metrics.push(`Rostro mín. ${format(clip.min_face_size, 0)} px`);
+    if (clip.max_clipped != null) metrics.push(`Recorte máx. ${percent(clip.max_clipped)}`);
+    if (clip.sync_offset != null) metrics.push(`Desfase A/V ${format(clip.sync_offset * 1000, 0)} ms`);
+    const face = clip.face_id == null ? "" : ` · Rostro ${clip.face_id}`;
+    details.append(element("strong", `Clip ${i + 1} · ${range(clip)}${face}`), element("p", labels(clip.reason_codes), "meta"));
+    if (metrics.length) details.append(element("p", metrics.join(" · "), "meta"));
+    const directory = `/${data.run}/dataset/samples/${clip.sample_id}`;
+    const use_gnm = data.mesh_model === "gnm";
+    const mesh = element("a", `Ver malla ${use_gnm ? "GNM" : "FLAME"}`), download = element("a", "Descargar MP4", "download");
+    mesh.href = `${directory}/${use_gnm ? "gnm.html" : "mesh.html"}`; mesh.target = "_blank"; mesh.rel = "noopener";
+    download.href = `${directory}/clip.mp4`; download.download = `${stem}-clip-${i + 1}.mp4`;
+    actions.append(mesh, download);
+    const card = element("article"); card.append(details, actions); result.append(card);
+  });
+  if (data.has_report) {
+    const actions = element("div", "", "actions"), report = element("a", "Ver diagnóstico completo");
+    report.href = `/${data.run}/report.html`; report.target = "_blank"; report.rel = "noopener";
+    actions.append(report);
+    result.append(actions);
+  }
+  if (data.failures.length) {
+    const failures = data.failures.map(item => element("li", `${range(item)} · ${item.message}`));
+    result.append(details_list("Errores de exportación", failures));
+  }
+  const seconds = data.discarded.reduce((sum, item) => sum + item.end_seconds - item.start_seconds, 0);
+  const excluded = data.discarded.map(item => {
+    const row = element("li");
+    row.append(element("strong", range(item)), ` · ${labels(item.reason_codes)}`);
+    return row;
+  });
+  if (excluded.length) result.append(details_list(`Tramos fuera de la selección · ${format(seconds)} s`, excluded));
+  return result;
+}
+function details_list(title, rows) {
+  const details = element("details"), list = element("ul");
+  details.open = true;
+  rows.forEach(row => list.append(row));
+  details.append(element("summary", title), list);
+  return details;
+}
+function local_file(file) {
+  return {name:file.name, read:() => file};
+}
+async function collect_directory(directory, videos) {
+  const reader = directory.createReader();
+  for (;;) {
+    const entries = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+    if (!entries.length) return;
+    for (const entry of entries) {
+      if (entry.isDirectory) {
+        await collect_directory(entry, videos);
+      } else if (/\.(mp4|webm|mov|mkv|avi|m4v|mpeg|mpg|mts|m2ts)$/i.test(entry.name)) {
+        videos.push({name:entry.fullPath.slice(1), read:() => new Promise((resolve, reject) => entry.file(resolve, reject))});
+      }
+    }
+  }
+}
+async function dropped_files(transfer) {
+  const items = Array.from(transfer.items || []).filter(item => item.kind === "file");
+  if (!items.length) return Array.from(transfer.files, local_file);
+  const entries = items.map(item => [item.webkitGetAsEntry?.(), item.getAsFile()]);
+  const videos = [];
+  for (const [entry, file] of entries) {
+    if (entry?.isDirectory) await collect_directory(entry, videos);
+    else if (file) videos.push(local_file(file));
+  }
+  return videos.sort((left, right) => left.name.localeCompare(right.name, "es-AR"));
+}
+async function process_video(video, options) {
+  const file = await video.read();
+  const headers = {"X-Video-Name":encodeURIComponent(video.name), "X-Viewer-Options":JSON.stringify(options)};
+  let response;
+  try {
+    response = await fetch("/analyze", {method:"POST", headers, body:file});
+  } catch (error) {
+    throw new Error(`Sin conexión con el visor local. Ejecutá ${start_command} en PowerShell y cargá el video en la pestaña nueva.`, {cause:error});
+  }
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error);
+  if (data.mesh_model !== options.mesh_model ||
+      (options.minimum_duration_seconds !== undefined && data.applied_min_duration_seconds !== options.minimum_duration_seconds) ||
+      (options.minimum_raw_score !== undefined && data.applied_min_raw_score !== options.minimum_raw_score) ||
+      (options.maximum_bridge_gap_seconds !== undefined && data.applied_max_pause_seconds !== options.maximum_bridge_gap_seconds)) {
+    throw new Error(`El servidor no confirmó la configuración. Abrí una nueva instancia con ${start_command}.`);
+  }
+  return data;
+}
+async function analyze(collect) {
+  if (input.disabled) return;
+  const options = {mesh_model:mesh_model.value, visual_filter:visual_filter.value === "on"};
+  for (const key of number_keys) {
+    const field = $(key), value = field.valueAsNumber;
+    if (field.disabled || (field.value === "" && !field.validity.badInput)) continue;
+    const positive = key === "minimum_duration_seconds";
+    if (!field.validity.valid || !Number.isFinite(value) || (positive && value <= 0)) {
+      state.setAttribute("role", "alert");
+      state.textContent = `Revisá el valor de «${field.labels[0].textContent.trim()}».`;
+      field.focus();
+      input.value = "";
+      return;
+    }
+    options[key] = value;
+  }
+  input.disabled = options_panel.disabled = true;
+  drop.setAttribute("aria-busy", "true");
+  const results = $("results");
+  results.hidden = true;
+  results.replaceChildren();
+  state.setAttribute("role", "status");
+  state.textContent = "Buscando videos…";
+  try {
+    const videos = await collect();
+    let completed = 0, exported = 0;
+    for (const [index, video] of videos.entries()) {
+      state.textContent = `Procesando ${index + 1} de ${videos.length} · ${video.name}`;
+      try {
+        const data = await process_video(video, options);
+        results.append(render(data));
+        completed++;
+        exported += data.clips.length;
+      } catch (error) {
+        const result = element("section"), message = element("p", `No se pudo procesar el video. ${error.message}`);
+        message.setAttribute("role", "alert");
+        result.append(element("h2", video.name), message);
+        results.append(result);
+      }
+    }
+    state.textContent = videos.length > 1 ? `${completed} de ${videos.length} videos procesados · ${clip_count(exported)}` : "";
+    if (!videos.length) state.textContent = "No se encontraron videos compatibles.";
+    results.hidden = false;
+  } catch (error) {
+    state.setAttribute("role", "alert");
+    state.textContent = `No se pudo leer la carpeta. ${error.message}`;
+  } finally {
+    input.disabled = options_panel.disabled = false;
+    input.value = "";
+    drop.removeAttribute("aria-busy");
+  }
+}
+input.addEventListener("change", () => analyze(() => Array.from(input.files, local_file)));
+function update_visual_fields() {
+  for (const key of visual_keys) $(key).disabled = visual_filter.value !== "on";
+}
+visual_filter.addEventListener("change", update_visual_fields);
+window.addEventListener("dragover", event => event.preventDefault());
+window.addEventListener("drop", event => event.preventDefault());
+drop.addEventListener("dragover", () => drop.classList.add("active"));
+drop.addEventListener("dragleave", () => drop.classList.remove("active"));
+drop.addEventListener("drop", event => {
+  drop.classList.remove("active");
+  return analyze(() => dropped_files(event.dataTransfer));
+});
+if (document.body.dataset.viewerServer !== "4") {
+  input.disabled = options_panel.disabled = true;
+  state.append("Ejecutá ", element("code", start_command), " en PowerShell. El visor se abre automáticamente.");
+} else {
+  const defaults = JSON.parse($("viewer-defaults").textContent);
+  const placeholders = {
+    minimum_duration_seconds:defaults.preset_minimum_seconds,
+    maximum_bridge_gap_seconds:defaults.preset_maximum_pause_seconds,
+  };
+  for (const key of number_keys) {
+    $(key).value = String(defaults[key]);
+    $(key).placeholder = String(placeholders[key] ?? defaults[key]);
+  }
+  visual_filter.value = defaults.visual_filter ? "on" : "off";
+  $("gnm-option").disabled = !defaults.gnm_available;
+  $("gnm-help").hidden = defaults.gnm_available;
+  update_visual_fields();
+}
+</script>
+</body>
+</html>

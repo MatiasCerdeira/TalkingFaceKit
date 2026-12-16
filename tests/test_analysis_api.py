@@ -61,19 +61,22 @@ def sequence() -> TalkingFaceSequence:
 def test_sequence_analysis_has_typed_segments_and_preserves_input(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    raw = evidence()
+    raw = replace(evidence(), context_score_windows=(ActiveSpeakerScoreWindow(10, 11, {1: -0.2}),))
     original = sequence()
     policies: list[CandidatePolicy | None] = []
 
     def analyze(
-        item: TalkingFaceSequence, *, candidate_policy: CandidatePolicy | None = None
+        item: TalkingFaceSequence, *, candidate_policy: CandidatePolicy, score_window_seconds: float
     ) -> ActiveSpeakerResult:
         assert item is original
+        assert score_window_seconds == 0.25
         policies.append(candidate_policy)
         return raw
 
     monkeypatch.setattr(deeptalk, "analyze_sequence", analyze)
-    config = AnalysisConfig(candidate_policy=CandidatePolicy(minimum_duration_seconds=3))
+    config = AnalysisConfig(
+        candidate_policy=CandidatePolicy(minimum_duration_seconds=3), speaker_window_seconds=0.25
+    )
     result = original.analyze(config)
     assert isinstance(result, VideoAnalysisResult)
     assert result.active_speaker is raw
@@ -93,6 +96,9 @@ def test_sequence_analysis_has_typed_segments_and_preserves_input(
     assert saved["interval"] == [10, 18]
     assert saved["selected_intervals"][0]["source_start_seconds"] == 10
     assert saved["score_windows"][0]["raw_scores"] == {"1": 2.0}
+    assert saved["context_score_windows"] == [
+        {"source_start_seconds": 10, "source_end_seconds": 11, "raw_scores": {"1": -0.2}}
+    ]
     assert saved["source_metadata"]["width"] == 640
     assert len(saved["source_sha256"]) == 64
     # Rendering the same result must never call a model again.

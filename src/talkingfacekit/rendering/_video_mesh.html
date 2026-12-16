@@ -5,39 +5,39 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>__TFK_TITLE__</title>
 <style>
-  :root { color-scheme:dark; font-family:system-ui,sans-serif; background:#11151c; color:#e8edf4; }
-  body { margin:0 auto; max-width:1600px; padding:24px; }
-  h1 { font-size:24px; margin:0 0 8px; } p { color:#aebed0; }
-  .panels { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
-  .panel { background:#171e29; border:1px solid #2b384a; border-radius:12px; overflow:hidden; }
-  h2 { margin:14px 16px; font-size:16px; }
-  video { display:block; width:100%; height:460px; background:#070a0f; object-fit:contain; }
-  #mesh { width:100%; height:460px; } .controls { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:18px 0; }
-  button,.file-label { background:#25374d; color:#e8edf4; padding:10px 14px; border:1px solid #49617e; border-radius:7px; cursor:pointer; font:inherit; }
-  button:disabled { opacity:.45; cursor:default; } input[type=range] { flex:1; min-width:180px; }
-  #status { font-weight:600; min-height:24px; } #status.missing { color:#ffcc7b; }
-  #error { color:#ffb8b8; } #local-video { display:none; } .note { font-size:13px; line-height:1.6; }
-  @media(max-width:850px) { .panels { grid-template-columns:1fr; } video,#mesh { height:360px; } body { padding:14px; } }
+  :root { color-scheme:light; font:15px/1.5 system-ui,sans-serif; background:#f7f5f0; color:#352b24; }
+  body { margin:auto; max-width:1280px; padding:clamp(16px,4vw,48px); }
+  h1 { font-size:clamp(24px,4vw,36px); line-height:1.15; letter-spacing:-.035em; margin:0; }
+  #range { color:#68594d; margin:7px 0 22px; overflow-wrap:anywhere; }
+  .panels { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+  .panel { background:#fffdfa; border:1px solid #ded6ca; border-radius:14px; overflow:hidden; }
+  h2 { margin:0; padding:12px 16px; font-size:15px; border-bottom:1px solid #ded6ca; }
+  video,#mesh { display:block; width:100%; aspect-ratio:16/10; }
+  video { background:#211c18; object-fit:contain; }
+  #mesh { background:#eee8df; }
+  .controls { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-top:14px; }
+  .buttons { display:flex; flex-wrap:wrap; gap:8px; }
+  button { background:#fffdfa; color:#493529; border:1px solid #cbbbab; border-radius:8px; padding:8px 12px; cursor:pointer; font:inherit; }
+  button:hover:not(:disabled) { background:#eee8df; }
+  button:focus-visible { outline:2px solid #71513b; outline-offset:3px; }
+  button:disabled { opacity:.55; cursor:default; }
+  #status { font-variant-numeric:tabular-nums; color:#68594d; }
+  #error { color:#922f25; } #error:empty { display:none; }
+  @media(max-width:650px) { .panels { grid-template-columns:1fr; } }
 </style>
 </head>
 <body>
 <h1>__TFK_TITLE__</h1>
 <p id="range"></p>
 <div class="panels">
-  <section class="panel"><h2>Video original</h2><video id="video" controls preload="metadata" playsinline></video></section>
-  <section class="panel"><h2>Mesh 3D · arrastrá para girar</h2><div id="mesh"></div></section>
+  <section class="panel"><h2>Video</h2><video id="video" controls preload="metadata" playsinline></video></section>
+  <section class="panel"><h2>Malla 3D</h2><div id="mesh"></div></section>
 </div>
 <div class="controls">
-  <button id="previous" disabled>← Frame</button><button id="play" disabled>Reproducir</button>
-  <button id="next" disabled>Frame →</button><input id="timeline" type="range" min="0" step="1" value="0" disabled aria-label="Frame del segmento">
+  <div class="buttons"><button id="previous" disabled>← Fotograma anterior</button><button id="next" disabled>Fotograma siguiente →</button></div>
+  <output id="status" aria-live="off">Cargando malla…</output>
 </div>
-<div id="status" aria-live="polite">Cargando comparación…</div><div id="clock"></div>
 <p id="error" role="alert"></p>
-<p class="note">El video controla la reproducción. Los huecos de estimación se muestran sin mesh.
-La vista 3D puede tardar en actualizarse si el navegador está ocupado; pausá y avanzá por frames para inspeccionar.
-Esta comparación no superpone la geometría sobre la imagen.</p>
-<p class="note">Si el navegador no carga el video, elegí el mismo archivo original:
-<label class="file-label" for="local-video">Elegir video local</label><input id="local-video" type="file" accept="video/*"></p>
 <script id="mesh-data" type="application/json">__TFK_DATA__</script>
 <script>__TFK_PLOTLY__</script>
 <script id="mesh-controller">
@@ -45,16 +45,14 @@ Esta comparación no superpone la geometría sobre la imagen.</p>
 (() => {
   const data = JSON.parse(document.getElementById("mesh-data").textContent);
   const video = document.getElementById("video"), plot = document.getElementById("mesh");
-  const status = document.getElementById("status"), clock = document.getElementById("clock");
-  const error = document.getElementById("error"), slider = document.getElementById("timeline");
-  const previous = document.getElementById("previous"), next = document.getElementById("next"), play = document.getElementById("play");
+  const status = document.getElementById("status"), error = document.getElementById("error");
+  const previous = document.getElementById("previous"), next = document.getElementById("next");
   const first = data.times[0], last = data.times[data.times.length - 1], epsilon = 1e-6;
   const raw = atob(data.vertices), bytes = Uint8Array.from(raw, char => char.charCodeAt(0));
   const vertices = new Float32Array(bytes.length / 4), view = new DataView(bytes.buffer);
   for (let index = 0; index < vertices.length; index++) vertices[index] = view.getFloat32(index * 4, true);
-  slider.max = data.times.length - 1;
-  document.getElementById("range").textContent = `${data.videoName} · ${first.toFixed(3)}–${last.toFixed(3)} s · ${data.times.length} frames`;
-  let plotReady = false, rendered = null, pending = null, updating = false, objectUrl = null;
+  document.getElementById("range").textContent = `${data.videoName} · ${first.toFixed(3)}–${last.toFixed(3)} s · ${data.times.length} fotogramas`;
+  let plotReady = false, rendered = null, pending = null, updating = false;
   const hasFrameCallback = typeof video.requestVideoFrameCallback === "function";
 
   function frameAt(sourceTime) {
@@ -87,20 +85,16 @@ Esta comparación no superpone la geometría sobre la imagen.</p>
           await Plotly.restyle(plot, {x:[x], y:[y], z:[z], visible:[true]}, [0]);
         }
         rendered = row;
-        status.className = row < 0 || !data.detected[row] ? "missing" : "";
-        status.textContent = row < 0 ? "Fuera del intervalo con geometría" : `Frame ${data.indices[row]} · ${data.times[row].toFixed(6)} s · ${data.detected[row] ? "Mesh disponible" : "Sin estimación facial"}`;
+        status.textContent = row < 0 ? "Fuera del intervalo de la malla" : `Fotograma ${data.indices[row]} · ${data.times[row].toFixed(3)} s${data.detected[row] ? "" : " · Sin estimación facial"}`;
       }
     } catch (failure) {
-      error.textContent = `No se pudo actualizar el mesh: ${failure.message}`;
+      error.textContent = `No se pudo actualizar la malla: ${failure.message}`;
     } finally { updating = false; }
   }
 
   function showTime(mediaTime) {
     const sourceTime = mediaTime + data.videoOffset;
-    clock.textContent = `Tiempo fuente del video: ${sourceTime.toFixed(6)} s`;
-    const index = frameAt(sourceTime);
-    if (index >= 0) slider.value = index;
-    void updateMesh(index);
+    void updateMesh(frameAt(sourceTime));
     if (!video.paused && sourceTime > last + epsilon) {
       video.pause(); video.currentTime = last - data.videoOffset;
     }
@@ -116,32 +110,22 @@ Esta comparación no superpone la geometría sobre la imagen.</p>
   function initialize() {
     if (!plotReady || video.readyState < 1) return;
     if (Number.isFinite(video.duration) && first - data.videoOffset > video.duration) {
-      error.textContent = "El video elegido no alcanza el intervalo de la comparación."; return;
+      error.textContent = "El video no alcanza el intervalo de la malla."; return;
     }
     error.textContent = "";
-    for (const control of [previous, next, play, slider]) control.disabled = false;
+    previous.disabled = next.disabled = false;
     seek(0);
   }
   previous.addEventListener("click", () => seek(Math.max(0, frameAt(video.currentTime + data.videoOffset)) - 1));
   next.addEventListener("click", () => seek(Math.max(0, frameAt(video.currentTime + data.videoOffset)) + 1));
-  slider.addEventListener("input", () => seek(Number(slider.value)));
-  play.addEventListener("click", async () => {
-    if (!video.paused) { video.pause(); return; }
+  video.addEventListener("play", () => {
     const sourceTime = video.currentTime + data.videoOffset;
     if (sourceTime >= last - epsilon || sourceTime < first - epsilon) video.currentTime = first - data.videoOffset;
-    try { await video.play(); } catch (failure) { error.textContent = `No se pudo reproducir el video: ${failure.message}`; }
   });
-  video.addEventListener("play", () => { play.textContent = "Pausar"; });
-  video.addEventListener("pause", () => { play.textContent = "Reproducir"; });
   video.addEventListener("loadedmetadata", initialize);
   video.addEventListener("seeked", () => showTime(video.currentTime));
   video.addEventListener("timeupdate", () => { if (!hasFrameCallback || video.paused) showTime(video.currentTime); });
-  video.addEventListener("error", () => { error.textContent = "No se pudo cargar el video. Podés elegir el archivo original con el botón de abajo."; });
-  document.getElementById("local-video").addEventListener("change", event => {
-    const file = event.target.files[0]; if (!file) return;
-    video.pause(); if (objectUrl) URL.revokeObjectURL(objectUrl);
-    objectUrl = URL.createObjectURL(file); video.src = objectUrl; video.load();
-  });
+  video.addEventListener("error", () => { error.textContent = "No se pudo cargar el video."; });
   if (hasFrameCallback) {
     const onFrame = (_now, metadata) => { showTime(metadata.mediaTime); video.requestVideoFrameCallback(onFrame); };
     video.requestVideoFrameCallback(onFrame);

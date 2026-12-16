@@ -178,6 +178,39 @@ def test_missing_time_is_not_interpolated_or_counted_as_passing() -> None:
     assert result.decisions[0].reason_codes == ("visual_evidence_insufficient",)
 
 
+def test_single_missing_sample_at_each_edge_keeps_the_upstream_interval() -> None:
+    observations = [observation(i / 25) for i in range(1, 99)]
+    result = assess(observations, end=4)
+    (decision,) = result.decisions
+    assert (decision.source_start_seconds, decision.source_end_seconds, decision.status) == (
+        0,
+        4,
+        "candidate",
+    )
+    assert decision.tolerated_gap_intervals[0] == pytest.approx((0, 0.04))
+    assert decision.tolerated_gap_intervals[1] == pytest.approx((3.96, 4))
+    assert decision.metrics is not None
+    assert decision.metrics.observed_fraction == pytest.approx(0.98)
+    assert decision.metrics.passing_fraction == pytest.approx(0.98)
+    assert result.windows[0].reason_codes == ("visual_face_evidence_missing",)
+
+    for policy in (
+        replace(STRICT_POLICY, minimum_observed_fraction=1),
+        replace(STRICT_POLICY, maximum_bad_gap_seconds=0),
+    ):
+        strict = assess(observations, end=4, policy=policy)
+        assert strict.decisions[1].source_start_seconds == pytest.approx(0.04)
+        assert strict.decisions[1].status == "candidate"
+
+
+def test_missing_edge_samples_do_not_restore_a_measured_pose_failure() -> None:
+    result = assess([observation(i / 25, yaw=40 if i == 1 else 0) for i in range(1, 100)], end=4)
+    assert [(item.status, item.reason_codes) for item in result.decisions[:2]] == [
+        ("uncertain", ("visual_face_evidence_missing",)),
+        ("rejected", ("head_yaw_exceeded",)),
+    ]
+
+
 def test_never_bridges_shot_boundaries_or_restores_sync_rejections() -> None:
     regions = (
         VisualRegion(10, 11, 1, "candidate", ("structural_policy_passed",)),

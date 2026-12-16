@@ -39,6 +39,7 @@ def render_face_mesh_html(
     overwrite: bool = False,
     source_video: str | Path | None = None,
     video_time_offset_seconds: float = 0.0,
+    relative_video_url: bool = False,
 ) -> Path:
     """Render an animated face-mesh timeline to a self-contained interactive HTML file.
 
@@ -70,6 +71,9 @@ def render_face_mesh_html(
     video_time_offset_seconds
         Explicit mapping for comparison: source PTS = browser media time + this offset.
         Zero assumes matching timelines. No offset is inferred or applied to saved geometry.
+    relative_video_url
+        Reference the video relative to the HTML file so both can be served over HTTP or moved
+        together. Requires ``source_video``. The paths must be on the same drive on Windows.
 
     Returns
     -------
@@ -109,9 +113,12 @@ def render_face_mesh_html(
             depth_scale=depth_scale,
             overwrite=overwrite,
             video_time_offset_seconds=video_time_offset_seconds,
+            relative_video_url=relative_video_url,
         )
     if video_time_offset_seconds != 0:
         raise ValueError("video_time_offset_seconds requires source_video")
+    if relative_video_url:
+        raise ValueError("relative_video_url requires source_video")
 
     figure = _build_figure(mesh, title=title, depth_scale=depth_scale)
     plotly_io = _load_plotly_io()

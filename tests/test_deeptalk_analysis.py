@@ -190,23 +190,62 @@ def test_scene_detector_finds_a_hard_cut_between_portraits_on_the_same_backgroun
     assert boundaries[0].source_timestamp_seconds == pytest.approx(10.8)
 
 
-def test_keeps_a_final_partial_score_window(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(("window", "expected_count"), [(1.0, 1), (0.25, 3)])
+def test_keeps_a_final_partial_score_window(
+    monkeypatch: pytest.MonkeyPatch, window: float, expected_count: int
+) -> None:
     detector = FakeDetector()
     install_fake_pipeline(
         monkeypatch,
         detector,
         video_events=[(0.0, "face-start")],
-        audio_events=[(0.2, "final-audio")],
+        audio_events=[(0.7, "final-audio")],
     )
 
-    result = deeptalk.analyze_sequence(make_sequence(start_seconds=10.0, end_seconds=10.2))
+    result = deeptalk.analyze_sequence(
+        make_sequence(start_seconds=10.0, end_seconds=10.7), score_window_seconds=window
+    )
 
-    assert len(detector.evaluate_calls) == 1
-    assert detector.evaluate_calls[0] == pytest.approx((0.0, 0.2))
-    assert len(result.score_windows) == 1
-    assert result.score_windows[0].source_start_seconds == pytest.approx(10.0)
-    assert result.score_windows[0].source_end_seconds == pytest.approx(10.2)
+    assert len(detector.evaluate_calls) == len(result.score_windows) == expected_count
+    for index, (start, end) in enumerate(detector.evaluate_calls):
+        assert (start, end) == pytest.approx((index * window, min((index + 1) * window, 0.7)))
+        score = result.score_windows[index]
+        assert (score.source_start_seconds, score.source_end_seconds) == pytest.approx(
+            (10.0 + start, 10.0 + end)
+        )
     assert result.score_windows[0].raw_scores == {}
+
+
+def test_subsecond_scoring_evaluates_complete_context_windows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    detector = FakeDetector()
+    install_fake_pipeline(
+        monkeypatch,
+        detector,
+        video_events=[(0.0, "face-start"), (1.0, "face-end")],
+        audio_events=[
+            (0.25, "audio"),
+            (0.5, "audio"),
+            (0.75, "audio"),
+            (1.0, "audio"),
+            (1.2, "audio"),
+        ],
+    )
+
+    result = deeptalk.analyze_sequence(make_sequence(end_seconds=11.2), score_window_seconds=0.25)
+
+    assert detector.evaluate_calls[:-1] == [
+        (0.0, 0.25),
+        (0.25, 0.5),
+        (0.5, 0.75),
+        (0.75, 1.0),
+        (0.0, 1.0),
+    ]
+    assert detector.evaluate_calls[-1] == pytest.approx((1.0, 1.2))
+    assert len(result.score_windows) == 5
+    (context,) = result.context_score_windows
+    assert (context.source_start_seconds, context.source_end_seconds) == (10.0, 11.0)
 
 
 @pytest.mark.parametrize(

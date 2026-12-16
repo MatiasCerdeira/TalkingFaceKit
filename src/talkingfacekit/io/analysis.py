@@ -16,6 +16,7 @@ from talkingfacekit.analysis import VideoAnalysisResult
 from talkingfacekit.io.provenance import code_revision
 
 if TYPE_CHECKING:
+    from talkingfacekit.active_speaker import ActiveSpeakerScoreWindow
     from talkingfacekit.collection import CollectionAnalysisResult
 
 
@@ -52,14 +53,7 @@ def save_analysis_result(
         "interval": [result.start_seconds, result.end_seconds],
         "face_observations": [asdict(item) for item in evidence.face_observations],
         "speech_intervals": [asdict(item) for item in evidence.speech_intervals],
-        "score_windows": [
-            {
-                "source_start_seconds": item.source_start_seconds,
-                "source_end_seconds": item.source_end_seconds,
-                "raw_scores": dict(item.raw_scores),
-            }
-            for item in evidence.score_windows
-        ],
+        "score_windows": _score_windows(evidence.score_windows),
         "preliminary_segments": [asdict(item) for item in evidence.preliminary_segments],
         "candidate_runs": [asdict(item) for item in evidence.candidate_runs],
         "candidate_policy": asdict(evidence.candidate_policy),
@@ -88,6 +82,8 @@ def save_analysis_result(
             "total_seconds": result.timings.total_seconds,
         },
     }
+    if evidence.context_score_windows:
+        document["context_score_windows"] = _score_windows(evidence.context_score_windows)
     return _write_json(document, path, overwrite=overwrite)
 
 
@@ -147,6 +143,17 @@ def save_collection_result(
         path,
         overwrite=overwrite,
     )
+
+
+def _score_windows(windows: tuple[ActiveSpeakerScoreWindow, ...]) -> list[dict[str, object]]:
+    return [
+        {
+            "source_start_seconds": window.source_start_seconds,
+            "source_end_seconds": window.source_end_seconds,
+            "raw_scores": dict(window.raw_scores),
+        }
+        for window in windows
+    ]
 
 
 def _validate_output_path(

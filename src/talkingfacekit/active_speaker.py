@@ -7,7 +7,7 @@ these immutable values and pure selection functions perform no model loading or 
 from __future__ import annotations
 
 import math
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections.abc import Mapping
 from dataclasses import dataclass
 from itertools import pairwise
@@ -29,6 +29,7 @@ _PreliminarySegmentReason = Literal[
     "face_identity_changed",
     "no_active_speaker_score",
     "non_positive_active_speaker_score",
+    "active_speaker_score_below_threshold",
     "single_visible_face",
     "positive_raw_active_speaker_score",
 ]
@@ -37,6 +38,7 @@ _CandidateRunReason = Literal[
     "candidate_too_short",
     "insufficient_face_coverage",
     "unstable_face_visibility",
+    "non_positive_speaker_context",
 ]
 _PRELIMINARY_SEGMENT_REASON_VALUES = frozenset(
     {
@@ -46,6 +48,7 @@ _PRELIMINARY_SEGMENT_REASON_VALUES = frozenset(
         "face_identity_changed",
         "no_active_speaker_score",
         "non_positive_active_speaker_score",
+        "active_speaker_score_below_threshold",
         "single_visible_face",
         "positive_raw_active_speaker_score",
     }
@@ -56,6 +59,7 @@ _CANDIDATE_RUN_REASON_VALUES = frozenset(
         "candidate_too_short",
         "insufficient_face_coverage",
         "unstable_face_visibility",
+        "non_positive_speaker_context",
     }
 )
 
@@ -380,12 +384,15 @@ class CandidatePolicy:
         Maximum rejected interval that may be bridged when positive ASD evidence for the same face
         exists immediately before and after it. The same limit acts as offline look-ahead grace;
         trailing rejected time is never added without later positive evidence.
+    minimum_raw_score
+        Non-negative threshold for the raw active-speaker score, which must strictly exceed it.
     """
 
     minimum_duration_seconds: float = 2.0
     minimum_face_coverage: float = 0.90
     maximum_face_gap_seconds: float = 0.20
     maximum_bridge_gap_seconds: float = 1.25
+    minimum_raw_score: float = 0.0
 
     def __post_init__(self) -> None:
         """Validate duration, coverage, and visibility-gap thresholds."""
@@ -400,6 +407,12 @@ class CandidatePolicy:
             or self.maximum_bridge_gap_seconds < 0
         ):
             raise ValueError("maximum_bridge_gap_seconds must be finite and non-negative")
+        if (
+            isinstance(self.minimum_raw_score, bool)
+            or not math.isfinite(self.minimum_raw_score)
+            or self.minimum_raw_score < 0
+        ):
+            raise ValueError("minimum_raw_score must be finite and non-negative")
 
 
 @dataclass(frozen=True, slots=True)
@@ -527,6 +540,8 @@ class ActiveSpeakerResult:
         Explicit initial thresholds used to assess continuous same-face candidate runs.
     candidate_runs
         Continuous preliminary candidates with duration and face-visibility metrics.
+    context_score_windows
+        Optional consecutive, source-ordered one-second score windows used to check short runs.
     """
 
     face_observations: tuple[FaceObservation, ...]
@@ -539,6 +554,7 @@ class ActiveSpeakerResult:
     preliminary_segments: tuple[PreliminarySegment, ...] = ()
     candidate_policy: CandidatePolicy = CandidatePolicy()
     candidate_runs: tuple[CandidateRun, ...] = ()
+    context_score_windows: tuple[ActiveSpeakerScoreWindow, ...] = ()
 
 
 def build_preliminary_segments(
@@ -619,6 +635,7 @@ def build_preliminary_segments(
                     window_observations,
                     start_seconds=start_seconds,
                     end_seconds=end_seconds,
+                    minimum_raw_score=result.candidate_policy.minimum_raw_score,
                 )
             )
 
@@ -636,6 +653,8 @@ def build_candidate_runs(
     face remains sufficiently visible, and positive ASD evidence resumes immediately afterward.
     Raw preliminary decisions remain unchanged. Scene cuts, ambiguity, identity changes,
     missing evidence, excessive duration, or unstable visibility always prevent bridging.
+    A run shorter than one second can be rejected when independent one-second scores cover it
+    and are all non-positive for the same track.
 
     Parameters
     ----------
@@ -699,6 +718,7 @@ def build_candidate_runs(
             observations_by_face.get(cast(int, segments[0].face_id), []),
             video_sample_rate_hz=result.provenance.video_sample_rate_hz,
             policy=resolved_policy,
+            context_score_windows=result.context_score_windows,
         )
         for segments in merged_segments
     )
@@ -763,6 +783,7 @@ def _assess_candidate_run(
     *,
     video_sample_rate_hz: int,
     policy: CandidatePolicy,
+    context_score_windows: tuple[ActiveSpeakerScoreWindow, ...],
 ) -> CandidateRun:
     start_seconds = segments[0].source_start_seconds
     end_seconds = segments[-1].source_end_seconds
@@ -786,6 +807,12 @@ def _assess_candidate_run(
         reason_codes.append("insufficient_face_coverage")
     if maximum_gap_seconds > policy.maximum_face_gap_seconds:
         reason_codes.append("unstable_face_visibility")
+    if (
+        not reason_codes
+        and duration_seconds + _VIDEO_TIMESTAMP_TOLERANCE_SECONDS < 1.0
+        and _has_non_positive_context(context_score_windows, start_seconds, end_seconds, face_id)
+    ):
+        reason_codes.append("non_positive_speaker_context")
     status: _CandidateRunStatus = "rejected" if reason_codes else "candidate"
     if not reason_codes:
         reason_codes.append("structural_policy_passed")
@@ -831,6 +858,33 @@ def _assess_candidate_run(
         raw_score_max=maximum_raw_score,
         bridged_gap_intervals=bridged_gap_intervals,
     )
+
+
+def _has_non_positive_context(
+    windows: tuple[ActiveSpeakerScoreWindow, ...],
+    start_seconds: float,
+    end_seconds: float,
+    face_id: int,
+) -> bool:
+    first = bisect_right(
+        windows,
+        start_seconds + _VIDEO_TIMESTAMP_TOLERANCE_SECONDS,
+        key=lambda window: window.source_end_seconds,
+    )
+    covered_until = start_seconds
+    for index in range(first, len(windows)):
+        window = windows[index]
+        score = window.raw_scores.get(face_id)
+        if (
+            window.source_start_seconds > covered_until + _VIDEO_TIMESTAMP_TOLERANCE_SECONDS
+            or score is None
+            or score > 0
+        ):
+            return False
+        covered_until = window.source_end_seconds
+        if covered_until >= end_seconds - _VIDEO_TIMESTAMP_TOLERANCE_SECONDS:
+            return True
+    return False
 
 
 def _face_visibility_metrics(
@@ -880,6 +934,7 @@ def _classify_preliminary_interval(
     *,
     start_seconds: float,
     end_seconds: float,
+    minimum_raw_score: float,
 ) -> PreliminarySegment:
     faces_by_timestamp: dict[float, set[int]] = {}
     for observation in face_observations:
@@ -948,13 +1003,18 @@ def _classify_preliminary_interval(
             visible_face_ids=visible_face_ids,
             raw_score=None,
         )
-    if raw_score <= 0:
+    if raw_score <= minimum_raw_score:
+        reason: _PreliminarySegmentReason = (
+            "non_positive_active_speaker_score"
+            if raw_score <= 0
+            else "active_speaker_score_below_threshold"
+        )
         return PreliminarySegment(
             source_start_seconds=start_seconds,
             source_end_seconds=end_seconds,
             status="rejected",
             face_id=face_id,
-            reason_codes=("non_positive_active_speaker_score",),
+            reason_codes=(reason,),
             visible_face_ids=visible_face_ids,
             raw_score=raw_score,
         )

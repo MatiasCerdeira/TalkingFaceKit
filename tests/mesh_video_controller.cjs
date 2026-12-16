@@ -12,7 +12,7 @@ class Element {
   emit(name) { return this.listeners.get(name)?.({target:this}); }
 }
 const nodes = new Map();
-for (const name of ["mesh-data","video","mesh","status","clock","error","timeline","previous","next","play","range","local-video"]) nodes.set(name, new Element());
+for (const name of ["mesh-data","video","mesh","status","error","previous","next","range"]) nodes.set(name, new Element());
 nodes.get("mesh-data").textContent = JSON.stringify(data);
 const video = nodes.get("video");
 Object.assign(video, {readyState:1, duration:100, currentTime:0, paused:true,
@@ -31,7 +31,6 @@ vm.runInNewContext(controller, {
     if (blockUpdates) await new Promise(resolve => pendingUpdates.push(resolve));
   }},
   atob, Uint8Array, Float32Array, DataView, requestAnimationFrame:() => {},
-  URL:{createObjectURL:() => "blob:local", revokeObjectURL:() => {}},
 });
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
 function present(sourceTime) {
@@ -41,44 +40,46 @@ function present(sourceTime) {
 (async () => {
   await flush();
   assert.equal(video.currentTime, 20 - data.videoOffset);
-  assert.equal(nodes.get("timeline").disabled, false);
+  assert.equal(nodes.get("previous").disabled, false);
   video.emit("seeked"); await flush();
   assert.equal(updates.at(-1).visible[0], true);
-  assert.match(nodes.get("status").textContent, /Frame 600/);
+  assert.match(nodes.get("status").textContent, /Fotograma 600/);
 
   // With frame callbacks, deliberately disagree with currentTime: mediaTime must win.
   video.paused = false; video.currentTime = 20.11 - data.videoOffset;
   present(20.03); await flush();
   assert.equal(updates.at(-1).visible[0], false);
-  assert.match(nodes.get("status").textContent, /Frame 601.*Sin estimación/);
+  assert.match(nodes.get("status").textContent, /Fotograma 601.*Sin estimación/);
   present(20.11); await flush();
   assert.equal(updates.at(-1).visible[0], true);
   assert.equal(updates.at(-1).x[0][0], 0.5);
-  assert.match(nodes.get("status").textContent, /Frame 602/);
+  assert.match(nodes.get("status").textContent, /Fotograma 602/);
 
   // Irregular timestamp gaps are selected by binary search, not by a nominal FPS.
   present(20.08); await flush();
   assert.equal(updates.at(-1).visible[0], false);
-  assert.match(nodes.get("status").textContent, /Frame 601/);
+  assert.match(nodes.get("status").textContent, /Fotograma 601/);
 
   video.currentTime = 20.11 - data.videoOffset;
   nodes.get("previous").emit("click");
   assert.equal(video.paused, true);
   assert.equal(video.currentTime, 20.03 - data.videoOffset);
   video.emit("seeked"); await flush();
-  assert.match(nodes.get("status").textContent, /Frame 601/);
-  nodes.get("timeline").value = "0";
-  nodes.get("timeline").emit("input");
+  assert.match(nodes.get("status").textContent, /Fotograma 601/);
+  video.currentTime = 20 - data.videoOffset;
   assert.equal(video.currentTime, 20 - data.videoOffset);
   video.emit("seeked"); await flush();
-  assert.match(nodes.get("status").textContent, /Frame 600/);
+  assert.match(nodes.get("status").textContent, /Fotograma 600/);
 
   video.paused = false;
   present(21); await flush();
   assert.equal(video.paused, true);
   assert.equal(video.currentTime, 20.11 - data.videoOffset);
   video.emit("seeked"); await flush();
-  assert.match(nodes.get("status").textContent, /Frame 602/);
+  assert.match(nodes.get("status").textContent, /Fotograma 602/);
+  await video.play();
+  assert.equal(video.currentTime, 20 - data.videoOffset);
+  video.pause();
 
   // A slow renderer must coalesce intermediate requests rather than accumulating stale frames.
   blockUpdates = true;
@@ -87,7 +88,7 @@ function present(sourceTime) {
   blockUpdates = false;
   pendingUpdates.shift()();
   await flush();
-  assert.match(nodes.get("status").textContent, /Frame 602/);
+  assert.match(nodes.get("status").textContent, /Fotograma 602/);
   assert.equal(updates.at(-1).visible[0], true);
   assert.equal(updates.at(-1).x[0][0], 0.5);
   assert.equal(nodes.get("error").textContent, "");

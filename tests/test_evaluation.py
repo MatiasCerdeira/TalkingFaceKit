@@ -348,9 +348,7 @@ def test_cli_verifies_then_scores_without_real_models(
     report_path = tmp_path / "report.json"
     analyzed: list[tuple[float, float | None]] = []
 
-    def fake_analyze(
-        sequence: TalkingFaceSequence, *, candidate_policy: object = None
-    ) -> DeepTalkAnalysisResult:
+    def fake_analyze(sequence: TalkingFaceSequence, **kwargs: object) -> DeepTalkAnalysisResult:
         analyzed.append((sequence.start_seconds, sequence.end_seconds))
         return DeepTalkAnalysisResult(
             face_observations=(),
