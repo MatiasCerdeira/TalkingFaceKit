@@ -22,7 +22,9 @@ live in `docs/architecture.md`.
   `benchmark/manifest.json` in Git. Update the manifest with reviewed annotation changes; never
   edit its hashes or generated case IDs manually.
 - Never commit `.venv`, credentials, raw datasets/videos, generated media, model weights,
-  checkpoints, or local outputs. Videos stay in shared storage; `data/` and `reports/` stay ignored.
+  checkpoints, or local outputs. The sole model-asset exception is the Apache-2.0 GNM distribution
+  under `src/talkingfacekit/integrations/gnm_assets/`. Videos stay in shared storage;
+  `data/` and `reports/` stay ignored.
 
 ## Required checks
 

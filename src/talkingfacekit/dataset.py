@@ -164,7 +164,7 @@ def export_analysis_dataset(
     parameters, meshes
         Models to export for each output (``"flame"`` and/or ``"gnm"``). An empty sequence
         omits that output. Defaults are FLAME parameters and no meshes. GNM outputs use
-        local assets and a landmark fit to the SMIRK/FLAME reconstruction.
+        the bundled GNM assets and a landmark fit to the local SMIRK/FLAME reconstruction.
     extractor
         Default SMIRK encoder or custom callable returning one FLAME result per source interval.
     min_flame_coverage
@@ -252,12 +252,12 @@ def export_analysis_dataset(
             if segments:
                 asset_root = Path.cwd() if preset is None else preset.expanduser().resolve().parent
                 models = asset_root / "models"
-                gnm = _gnm_head(models) if needs_gnm else None
                 flame_decoder = (
                     _mesh_decoder(models, landmarks=needs_gnm)
                     if "flame" in mesh_models or needs_gnm
                     else None
                 )
+                gnm = _gnm_head(models) if needs_gnm else None
                 estimate = None
                 if needs_face:
                     estimate = (
@@ -335,8 +335,14 @@ def _mesh_decoder(models: Path, *, landmarks: bool) -> FlameDecoder:
 
     eyelids = models / "smirk"
     has_eyelids = all((eyelids / name).is_file() for name in ("l_eyelid.npy", "r_eyelid.npy"))
+    model = models / "flame2020" / "generic_model.pkl"
+    if not model.is_file():
+        raise FileNotFoundError(
+            f"FLAME2020 model is required at {model}. Obtain it from "
+            "https://flame.is.tue.mpg.de/download.php under its license."
+        )
     return FlameDecoder(
-        models / "flame2020" / "generic_model.pkl",
+        model,
         smirk_eyelids=eyelids if has_eyelids else None,
         landmark_embedding=eyelids / "landmark_embedding.npy" if landmarks else None,
     )
@@ -347,9 +353,11 @@ def _gnm_head(models: Path) -> GnmHead:
 
     model = models / "gnm" / "gnm_head.npz"
     landmarks = model.with_name("head_sparse_68.txt")
+    if not model.exists() and not landmarks.exists():
+        return GnmHead()
     missing = [str(path) for path in (model, landmarks) if not path.is_file()]
     if missing:
-        raise FileNotFoundError(f"GNM export requires local assets: {', '.join(missing)}")
+        raise FileNotFoundError(f"Incomplete local GNM override; missing: {', '.join(missing)}")
     return GnmHead(model, landmarks=landmarks)
 
 

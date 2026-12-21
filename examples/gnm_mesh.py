@@ -1,7 +1,7 @@
 """Fit GNM Head v3.0 to a saved FLAME/SMIRK result, then save, reload and render its mesh.
 
-Run from the repository root with local FLAME2020, SMIRK eyelid/landmark and GNM assets and the
-rendering extra. GNM parameters are a per-frame least-squares fit to the 68 static landmarks of
+Run from the repository root with local FLAME2020 and SMIRK eyelid/landmark assets and the
+rendering extra. GNM assets are bundled by default. GNM parameters are a per-frame least-squares fit to the 68 static landmarks of
 the FLAME reconstruction, not an image-based GNM estimate. No encoder, GPU or network access is
 required. --with-video references the original local video beside the mesh.
 """
@@ -33,8 +33,8 @@ def main() -> None:
         default=Path("models/smirk"),
         help="directory with l_eyelid.npy, r_eyelid.npy and landmark_embedding.npy",
     )
-    parser.add_argument("--gnm-model", type=Path, default=Path("models/gnm/gnm_head.npz"))
-    parser.add_argument("--gnm-landmarks", type=Path, default=Path("models/gnm/head_sparse_68.txt"))
+    parser.add_argument("--gnm-model", type=Path, help="override the bundled GNM model")
+    parser.add_argument("--gnm-landmarks", type=Path, help="override the bundled GNM landmarks")
     parser.add_argument("--regularization", type=float, default=DEFAULT_REGULARIZATION)
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument(
@@ -42,6 +42,8 @@ def main() -> None:
     )
     parser.add_argument("--video-time-offset", type=float, default=0.0)
     args = parser.parse_args()
+    if (args.gnm_model is None) != (args.gnm_landmarks is None):
+        parser.error("provide both --gnm-model and --gnm-landmarks to override the bundled assets")
     if args.video_time_offset != 0 and not args.with_video:
         parser.error("--video-time-offset requires --with-video")
     for path in (args.output, args.html):

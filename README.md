@@ -101,8 +101,10 @@ The WAV uses float32 PCM at the source sample rate and channel layout. It can be
 without the MP4. FLAME mesh export uses the local FLAME2020 model at `models/flame2020/generic_model.pkl`
 and, for SMIRK, `l_eyelid.npy` and `r_eyelid.npy` in `models/smirk/`. GNM outputs fit GNM Head v3.0
 to FLAME landmarks from the same estimate. They also use `models/smirk/landmark_embedding.npy`
-and `gnm_head.npz` and `head_sparse_68.txt` under `models/gnm/`. Place these assets locally before
-exporting GNM. Paths are relative to the working directory or the parent of an explicit `config_file`.
+and the GNM model and landmark definition bundled with TalkingFaceKit. No separate GNM download
+is needed. Place the FLAME and SMIRK assets locally before exporting GNM. Local asset paths are
+relative to the working directory or the parent of an explicit `config_file`. A complete pair of
+`models/gnm/gnm_head.npz` and `models/gnm/head_sparse_68.txt` overrides the bundled GNM assets.
 [GNM asset details](docs/research/flame_integration.md#extensión-gnm-head-v30-28-de-noviembre-de-2026)
 
 ### Read the exported dataset
@@ -126,7 +128,7 @@ frames match the facial timestamps when exporting facial data. Samples that fail
 or fall below the applicable coverage threshold are recorded in `dataset_info.json`.
 
 Reload GNM parameters with `talkingfacekit.gnm.GnmResult.load(path)` and pass the result to
-`GnmHead("models/gnm/gnm_head.npz").decode(...)` to reconstruct the mesh later.
+`GnmHead().decode(...)` to reconstruct the mesh later.
 
 ### Where models are stored
 

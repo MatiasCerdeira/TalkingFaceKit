@@ -30,7 +30,8 @@ corrective and linear blend skinning equations of Google's GNM reference impleme
 https://github.com/google/GNM/tree/981a191ac4ecfca5ccf18fb9ce2dc90671af4c98, licensed under the
 Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0). No GNM source file is
 copied or imported. The model weights (`gnm_head.npz`, Hugging Face `google/gnm-v3`) and the
-`head_sparse_68.txt` landmark definition are explicit local assets, not distributed here. GNM
+`head_sparse_68.txt` landmark definition are bundled unchanged under Apache-2.0 in
+`src/talkingfacekit/integrations/gnm_assets/`, alongside the license and source attribution. GNM
 reference: Ploumpis et al., "GNM Head: A Generative aNthropometric Model of the human head",
 2026, https://arxiv.org/abs/2607.23687.
 

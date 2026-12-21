@@ -7,6 +7,7 @@ import pytest
 from numpy.typing import NDArray
 
 from talkingfacekit.flame import FlameResult
+from talkingfacekit.integrations import gnm as gnm_integration
 from talkingfacekit.integrations.gnm import GnmHead
 from talkingfacekit.metadata import VideoMetadata
 from talkingfacekit.tracking.landmarks import FaceLandmarkTrack
@@ -59,6 +60,18 @@ def write_assets(
 def load_head(tmp_path: Path, arrays: dict[str, NDArray[Any]] | None = None) -> GnmHead:
     model, landmarks = write_assets(tmp_path, arrays)
     return GnmHead(model, landmarks=landmarks)
+
+
+def test_default_head_loads_bundled_assets_from_another_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bundled = tmp_path / "bundled"
+    bundled.mkdir()
+    model, landmarks = write_assets(bundled)
+    monkeypatch.setattr(gnm_integration, "_BUNDLED_ASSETS", bundled)
+    monkeypatch.chdir(tmp_path)
+    expected = GnmHead(model, landmarks=landmarks)
+    assert GnmHead().provenance == expected.provenance
 
 
 def flame_result(mask: NDArray[np.bool_]) -> FlameResult:

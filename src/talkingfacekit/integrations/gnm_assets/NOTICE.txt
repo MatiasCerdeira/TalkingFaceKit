@@ -1,0 +1,10 @@
+GNM Head v3.0 model assets, developed by Google, licensed under Apache-2.0.
+The files are redistributed unchanged.
+
+gnm_head.npz: https://huggingface.co/google/gnm-v3 (revision c01e90d2, v3_0/)
+SHA-256: 61d78bbfb4ad8e0b38495804a4caef3214d3df00f8c3f68761e63b41ce3747eb
+head_sparse_68.txt: https://github.com/google/GNM (revision 981a191ac4ecfca5ccf18fb9ce2dc90671af4c98)
+SHA-256: d8b6066a87ca37c48bcf4d0834542db841709b65cb983e873fa1e441a22219d0
+
+Reference: Ploumpis et al., GNM Head: A Generative aNthropometric Model of the human head,
+https://arxiv.org/abs/2607.23687 .

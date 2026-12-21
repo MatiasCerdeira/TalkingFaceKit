@@ -166,7 +166,9 @@ articulaciones que dependen de la identidad, correctivos de pose y LBS (`integra
 Con eso **ajusta** GNM por frame a los 68 landmarks estáticos de la malla FLAME/SMIRK. Es un
 retargeting de SMIRK/FLAME, no una estimación GNM independiente.
 
-**Assets locales**, fuera de Git. Los tres hashes se verificaron al descargarlos:
+**Assets usados en la validación original**, entonces fuera de Git. Los tres hashes se verificaron
+al descargarlos. Desde el empaquetado de GNM, sus dos archivos Apache-2.0 se incluyen en
+`src/talkingfacekit/integrations/gnm_assets/` sin modificaciones; el embedding de FLAME permanece externo:
 
 | Archivo | Origen fijado | Bytes | SHA-256 | Licencia |
 | --- | --- | --- | --- | --- |

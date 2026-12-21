@@ -229,8 +229,11 @@ a trusted-asset reader, not a sandbox, and the embedding is never bundled.
 
 ### Rudimentary GNM Head v3.0 geometry
 
-`integrations.gnm.GnmHead` loads an explicit local GNM Head v3.0 `gnm_head.npz` and its
-`head_sparse_68.txt` landmark definition once. The official `google-gnm` package requires Python
+`integrations.gnm.GnmHead` loads the bundled GNM Head v3.0 `gnm_head.npz` and its
+`head_sparse_68.txt` landmark definition once by default, with explicit paths still supported.
+The dataset exporter uses the bundled assets unless a complete local GNM pair is supplied. The
+Apache-2.0 assets ship in the Python package; FLAME2020 and its restricted landmark embedding
+remain external. The official `google-gnm` package requires Python
 3.12+ and TensorFlow, so its equations are reimplemented in NumPy instead of importing it: linear
 identity (253) and expression (383) blend shapes over 17,821 vertices, identity-dependent joint
 positions, pose correctives from all four joints including the root, root-first forward
@@ -245,8 +248,8 @@ and +X toward the subject's left, the same axes as FLAME2020.
 into the existing `FaceMeshTrack`,
 in bounded batches, with absent rows NaN and the source timeline and mask copied. It refuses
 parameters whose recorded `gnm_model_sha256` differs from the loaded asset. Triangles include
-skin, eyes, teeth and tongue. No camera projection, smoothing or interpolation is applied, no GNM
-file is bundled, and no runtime dependency is added.
+skin, eyes, teeth and tongue. No camera projection, smoothing or interpolation is applied, and no
+runtime dependency is added.
 
 GNM has no image estimator, so `fit(result, landmarks)` retargets an existing reconstruction: it
 consumes a 68-point iBUG `FaceLandmarkTrack` in meters with GNM's axes, on the result's exact
@@ -632,7 +635,7 @@ They share the segment writer with the existing APIs. The default SMIRK estimato
 once per export, only if there are selected segments. The integration validates the expected
 size and SHA-256 of the pinned upstream asset before using it or publishing a download to the
 per-user cache. Verified checkout assets can be reused and explicit local paths and custom
-extractors remain available. No model binaries are bundled with the package.
+extractors remain available. SMIRK binaries are not bundled with the package.
 
 The dataset manifest has one JSON object per complete sample, with relative output paths and
 source identity and interval. `parameters` and `meshes` independently select FLAME and/or GNM.
@@ -647,7 +650,8 @@ treated as continuous. Larger gaps are filled with zero samples and overlaps are
 manifest records the first sample's source timestamp and sample rate. The mesh NPZ serializes
 the decoder's vertices, shared triangles, source timeline, validity mask, coordinate convention
 and asset provenance. Selected facial outputs share one SMIRK/FLAME result per segment. A
-requested GNM output loads the local GNM model and landmark assets once and fits once per segment.
+requested GNM output loads the bundled GNM model and landmark assets (or a complete local
+override) once and fits once per segment.
 FLAME geometry is reused for the GNM landmarks and the exported FLAME mesh when both need it.
 Saving GNM coefficients leaves vertex decoding for a later call unless its mesh is also requested.
 

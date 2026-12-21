@@ -278,7 +278,10 @@ benchmark/**/*.avi
 benchmark/**/*.m4v
 
 # Modelos y checkpoints
-models/
+models/*
+!models/flame2020/
+models/flame2020/*
+!models/flame2020/generic_model.pkl
 checkpoints/
 
 # Archivos temporales

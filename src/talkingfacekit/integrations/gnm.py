@@ -2,8 +2,8 @@
 
 The equations follow Google's Apache-2.0 GNM Head reference implementation (``google/GNM``
 revision ``981a191ac4ecfca5ccf18fb9ce2dc90671af4c98``): linear identity and expression blend
-shapes, identity-dependent joints, pose correctives and linear blend skinning. No upstream code,
-weights or landmark files are bundled or imported; TensorFlow, JAX and PyTorch are not needed.
+shapes, identity-dependent joints, pose correctives and linear blend skinning. No upstream code is imported; official model weights and landmarks are bundled under
+Apache-2.0. TensorFlow, JAX and PyTorch are not needed.
 GNM has no image estimator: parameters are fitted to existing 3D landmarks, such as the static
 68 iBUG points of a FLAME/SMIRK reconstruction.
 """
@@ -28,6 +28,7 @@ GNM_MODEL_VARIANT = "gnm-head-3.0"
 GNM_LANDMARK_COUNT = 68
 DEFAULT_REGULARIZATION = 3.0
 _FIT_ITERATIONS = 10
+_BUNDLED_ASSETS = Path(__file__).resolve().parent / "gnm_assets"
 _REFERENCE = "google/GNM@981a191ac4ecfca5ccf18fb9ce2dc90671af4c98"
 _EXTRA_CONVENTIONS = {
     "gnm_identity": (
@@ -92,16 +93,18 @@ class _LandmarkOperator:
 
 
 class GnmHead:
-    """Load local GNM Head v3.0 assets once and evaluate stored GNM parameters as meshes.
+    """Load GNM Head v3.0 assets once and evaluate stored GNM parameters as meshes.
 
     Parameters
     ----------
     model
-        Explicit local ``gnm_head.npz`` from the official GNM Head v3.0 release. It is read with
+        Local ``gnm_head.npz`` from the official GNM Head v3.0 release, or the bundled
+        model when omitted. It is read with
         ``allow_pickle=False``; only the geometry fields are loaded and validated.
     landmarks
         Optional local ``head_sparse_68.txt``: 68 rows of three vertex indices and three
         barycentric weights, in iBUG-68 order. Required for fitting and optional for decoding.
+        Defaults to the bundled landmarks when no model path is supplied.
 
     Attributes
     ----------
@@ -117,7 +120,13 @@ class GnmHead:
     part of the linear expression basis. This is CPU evaluation without gradients.
     """
 
-    def __init__(self, model: str | Path, *, landmarks: str | Path | None = None) -> None:
+    def __init__(
+        self, model: str | Path | None = None, *, landmarks: str | Path | None = None
+    ) -> None:
+        if model is None:
+            model = _BUNDLED_ASSETS / "gnm_head.npz"
+            if landmarks is None:
+                landmarks = _BUNDLED_ASSETS / "head_sparse_68.txt"
         model_path = Path(model).expanduser()
         self._model = _load_model(model_path)
         self._landmarks: _LandmarkOperator | None = None

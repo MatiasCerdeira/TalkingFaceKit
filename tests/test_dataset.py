@@ -28,6 +28,7 @@ from talkingfacekit.flame import FlameResult
 from talkingfacekit.gnm import GnmResult
 from talkingfacekit.integrations import deeptalk, model_assets, smirk
 from talkingfacekit.integrations import flame as flame_integration
+from talkingfacekit.integrations import gnm as gnm_integration
 from talkingfacekit.integrations.gnm import GnmHead
 from talkingfacekit.io import audio as audio_io
 
@@ -523,7 +524,12 @@ def test_dataset_selects_parameter_and_mesh_models_independently(
             smirk_dir,
             {"full_lmk_faces_idx": faces[None], "full_lmk_bary_coords": weights[None]},
         )
-        gnm_dir = model_dir / "gnm"
+        if parameters == ("gnm",):
+            # Exercise the default packaged path using a tiny synthetic asset pair.
+            gnm_dir = tmp_path / "bundled"
+            monkeypatch.setattr(gnm_integration, "_BUNDLED_ASSETS", gnm_dir)
+        else:
+            gnm_dir = model_dir / "gnm"
         gnm_dir.mkdir()
         gnm_arrays = model_arrays()
         corners = flame_document["v_template"][flame_document["f"][faces]]
@@ -599,7 +605,7 @@ def test_media_only_dataset_skips_facial_estimation(
     assert (row["start_seconds"], row["end_seconds"]) == (0.4, 1.2)
 
 
-def test_missing_gnm_assets_leave_existing_export_usable(
+def test_missing_flame_assets_leave_existing_export_usable(
     tmp_path: Path, source_video: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(deeptalk, "analyze_sequence", lambda *args, **kwargs: selection((0.4, 1.2)))
@@ -609,7 +615,9 @@ def test_missing_gnm_assets_leave_existing_export_usable(
     manifest = analysis.export_dataset(output, extractor=fake_flame)
     original = manifest.read_bytes()
 
-    with pytest.raises(FileNotFoundError, match="GNM export requires local assets:.*gnm_head.npz"):
+    with pytest.raises(
+        FileNotFoundError, match="FLAME2020 model is required at .*generic_model.pkl"
+    ):
         analysis.export_dataset(output, parameters=("gnm",), extractor=fake_flame, overwrite=True)
 
     assert manifest.read_bytes() == original
