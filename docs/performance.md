@@ -57,7 +57,7 @@ porcentaje conservado. Agregar precisión/recall/F1 sólo si hubo evaluación hu
 6. Conservar JSON, CSV y las notas de la máquina junto al informe. Los outputs permanecen bajo
    `reports/`, ignorados por Git. El código y el protocolo sí se versionan.
 
-Los comandos y las opciones están en la [sección de tiempos del README](../README.md#medir-tiempos-para-el-informe).
+Los comandos y las opciones están en la [referencia de comandos de la guía de uso](usage.md#command-line).
 Para un video completo sin repetir trabajo tres veces, usar `--full-video --repetitions 1`.
 El comando procesa cada video en orden antes de comenzar la siguiente pasada; no introduce procesos
 paralelos ni modifica el mecanismo de carga de modelos.

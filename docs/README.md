@@ -2,6 +2,7 @@
 
 El [README del proyecto](../README.md) reúne la instalación y los ejemplos de uso.
 
+- [`usage.md`](usage.md) reúne ejemplos avanzados, salidas, modelos y configuración de GPU.
 - [`architecture.md`](architecture.md) registra las decisiones e invariantes vigentes del código.
 - [`performance.md`](performance.md) define cómo medir segundos por minuto de video, guardar
   registros reproducibles y estimar el tiempo de una carpeta.
