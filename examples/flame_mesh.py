@@ -1,6 +1,6 @@
 """Decode a saved FLAME result and write an offline interactive mesh animation.
 
-Run from the repository root with local FLAME2020/SMIRK eyelid assets and the rendering extra.
+Run from the repository root with local SMIRK eyelid assets and the rendering extra.
 No encoder, MediaPipe session, GPU or network access is required. --with-video references the
 original local video beside the mesh, using its playback clock.
 """
@@ -17,7 +17,7 @@ def main() -> None:
     """Load compact saved parameters, generate geometry and render the original frame timeline."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("parameters", type=Path)
-    parser.add_argument("--model", type=Path, default=Path("models/flame2020/generic_model.pkl"))
+    parser.add_argument("--model", type=Path, help="Override the bundled FLAME2020 model")
     parser.add_argument("--smirk-eyelids", type=Path, default=Path("models/smirk"))
     parser.add_argument("--output", type=Path, default=Path("reports/smirk/flame-mesh.html"))
     parser.add_argument("--batch-size", type=int, default=32)

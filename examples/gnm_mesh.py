@@ -1,9 +1,9 @@
 """Fit GNM Head v3.0 to a saved FLAME/SMIRK result, then save, reload and render its mesh.
 
-Run from the repository root with local FLAME2020 and SMIRK eyelid/landmark assets and the
-rendering extra. GNM assets are bundled by default. GNM parameters are a per-frame least-squares fit to the 68 static landmarks of
-the FLAME reconstruction, not an image-based GNM estimate. No encoder, GPU or network access is
-required. --with-video references the original local video beside the mesh.
+Run from the repository root with local SMIRK eyelid and landmark assets and the rendering extra.
+The model weights for GNM and FLAME2020 are bundled. GNM parameters come from a per-frame
+least-squares fit to the 68 static landmarks of the FLAME reconstruction.
+The example runs offline on CPU. --with-video references the original local video beside the mesh.
 """
 
 import argparse
@@ -24,9 +24,7 @@ def main() -> None:
     parser.add_argument("parameters", type=Path, help="saved FLAME result (.npz) of a segment")
     parser.add_argument("--output", type=Path, default=Path("reports/gnm/gnm.npz"))
     parser.add_argument("--html", type=Path, default=Path("reports/gnm/gnm-mesh.html"))
-    parser.add_argument(
-        "--flame-model", type=Path, default=Path("models/flame2020/generic_model.pkl")
-    )
+    parser.add_argument("--flame-model", type=Path, help="Override the bundled FLAME2020 model")
     parser.add_argument(
         "--smirk-assets",
         type=Path,

@@ -8,7 +8,7 @@
 https://github.com/georgeretsi/smirk/tree/c7de404c4389f073906a6db1adabf62efcea3f35.
 The MIT license is included in `src/talkingfacekit/integrations/SMIRK_LICENSE.txt`.
 Backbone initialization disables pretrained ImageNet acquisition and requires a complete SMIRK
-state dictionary. No SMIRK checkpoint, FLAME asset or renderer is distributed with the package.
+state dictionary. The SMIRK checkpoint is obtained separately.
 
 ## FLAME2020 geometry and model assets
 
@@ -18,9 +18,10 @@ Li et al., "Learning a model of facial shape and expression from 4D scans", SIGG
 https://doi.org/10.1145/3130800.3130813.
 
 Geometry is numerically compared with the external SMIRK FLAME decoder at the revision above;
-the Max Planck FLAME/LBS source files are not included in this package. The official FLAME2020
-model and SMIRK eyelid deformation files are explicit local assets, not distributed here. Their
-own terms apply independently from this library's source code:
+the Max Planck FLAME/LBS source files are not included in this package. The internal university
+distribution includes the official FLAME2020 generic model under
+`src/talkingfacekit/integrations/flame_assets/`. SMIRK eyelid deformation files and the
+FLAME landmark embedding are supplied separately. The model terms are available at
 https://flame.is.tue.mpg.de/modellicense.html.
 
 ## GNM Head v3.0 geometry

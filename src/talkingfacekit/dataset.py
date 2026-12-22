@@ -164,7 +164,7 @@ def export_analysis_dataset(
     parameters, meshes
         Models to export for each output (``"flame"`` and/or ``"gnm"``). An empty sequence
         omits that output. Defaults are FLAME parameters and no meshes. GNM outputs use
-        the bundled GNM assets and a landmark fit to the local SMIRK/FLAME reconstruction.
+        the bundled GNM assets and a landmark fit to the SMIRK/FLAME reconstruction.
     extractor
         Default SMIRK encoder or custom callable returning one FLAME result per source interval.
     min_flame_coverage
@@ -336,13 +336,8 @@ def _mesh_decoder(models: Path, *, landmarks: bool) -> FlameDecoder:
     eyelids = models / "smirk"
     has_eyelids = all((eyelids / name).is_file() for name in ("l_eyelid.npy", "r_eyelid.npy"))
     model = models / "flame2020" / "generic_model.pkl"
-    if not model.is_file():
-        raise FileNotFoundError(
-            f"FLAME2020 model is required at {model}. Obtain it from "
-            "https://flame.is.tue.mpg.de/download.php under its license."
-        )
     return FlameDecoder(
-        model,
+        model if model.exists() else None,
         smirk_eyelids=eyelids if has_eyelids else None,
         landmark_embedding=eyelids / "landmark_embedding.npy" if landmarks else None,
     )

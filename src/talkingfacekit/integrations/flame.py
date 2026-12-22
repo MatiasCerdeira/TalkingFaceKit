@@ -1,7 +1,7 @@
-"""Explicit local FLAME2020 geometry evaluation from saved facial parameters.
+"""FLAME2020 geometry evaluation from saved facial parameters.
 
 This NumPy integration needs neither SMIRK inference, Chumpy, SciPy, PyTorch nor a renderer.
-Model assets remain external and subject to their own terms; none are downloaded or bundled.
+The internal distribution includes the generic model. SMIRK additions are supplied separately.
 """
 
 from collections.abc import Mapping
@@ -21,16 +21,18 @@ from talkingfacekit.integrations._flame_model import evaluate_flame
 from talkingfacekit.mesh import FaceMeshTrack
 from talkingfacekit.tracking.landmarks import FaceLandmarkTrack
 
+_BUNDLED_MODEL = Path(__file__).resolve().parent / "flame_assets" / "generic_model.pkl"
+
 
 class FlameDecoder:
-    """Load a local generic FLAME2020 model once and evaluate complete parameter intervals.
+    """Load the generic FLAME2020 model once and evaluate complete parameter intervals.
 
     Parameters
     ----------
     model
-        Explicit local ``generic_model.pkl`` from the official FLAME2020 download. Only
-        numeric arrays, raw Chumpy leaf storage and CSC regressors are supported; no legacy
-        computation graph is evaluated. Use trusted model files, not arbitrary pickles.
+        Explicit local ``generic_model.pkl`` or the bundled generic model when omitted.
+        The loader reads numeric arrays, raw Chumpy leaf storage and CSC regressors.
+        Supply only trusted model files.
     smirk_eyelids
         Optional directory containing upstream ``l_eyelid.npy`` and ``r_eyelid.npy``.
         Both are required to decode SMIRK results faithfully. They are never silently omitted.
@@ -42,7 +44,7 @@ class FlameDecoder:
     ----------
     provenance
         Read-only text mapping of model basis, numerical implementation, loaded asset hashes
-        and explicit neutral neck/eye assumptions. No geometry or model files are distributed.
+        and explicit neutral neck/eye assumptions.
 
     Notes
     -----
@@ -55,12 +57,12 @@ class FlameDecoder:
 
     def __init__(
         self,
-        model: str | Path,
+        model: str | Path | None = None,
         *,
         smirk_eyelids: str | Path | None = None,
         landmark_embedding: str | Path | None = None,
     ) -> None:
-        model_path = Path(model).expanduser()
+        model_path = _BUNDLED_MODEL if model is None else Path(model).expanduser()
         self._model = load_flame_model(model_path)
         provenance = {
             "model_variant": "flame-2020-generic",

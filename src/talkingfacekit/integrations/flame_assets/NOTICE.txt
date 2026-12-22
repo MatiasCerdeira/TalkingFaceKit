@@ -1,0 +1,12 @@
+FLAME 2020 generic model
+Copyright Max Planck Society, acting on behalf of the Max Planck Institute for Intelligent Systems.
+
+This copy is included for TalkingFaceKit's internal university distribution.
+The model has separate license terms from the TalkingFaceKit source code.
+
+Official model and license:
+https://flame.is.tue.mpg.de/download.php
+https://flame.is.tue.mpg.de/modellicense.html
+
+Reference: Li et al., Learning a model of facial shape and expression from 4D scans,
+SIGGRAPH Asia 2017. https://doi.org/10.1145/3130800.3130813

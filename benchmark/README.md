@@ -32,7 +32,7 @@ que elige TalkingFaceKit. Cada persona mira el video y anota únicamente los tra
 7. **Revisar juntos los primeros dos o tres casos.** Acordar qué conservaríamos antes de repartir el
    resto. Si aparece un tramo difícil de decidir, revisarlo con otra persona antes de cerrar la
    anotación. Cada persona edita el JSON de sus videos en `benchmark/annotations/` y comparte sus
-   cambios mediante Git. El [reparto](assignments.md) registra responsables y pendientes.
+   cambios mediante Git.
 
 ## El JSON que completa el equipo
 
@@ -71,7 +71,6 @@ Las etiquetas y el manifiesto aprobado se comparten mediante Git:
 
 ```text
 benchmark/
-  assignments.md
   annotations/
     video_01.mp4.json
     video_02.mp4.json
@@ -79,13 +78,13 @@ benchmark/
 ```
 
 Cada persona actualiza el repositorio y descarga de Drive los mismos videos a `data/eval/videos/`.
-Conservar exactamente los nombres y archivos; sus hashes detectan versiones diferentes. Videos,
-modelos y resultados de las corridas siguen fuera de Git; `data/` y `reports/` permanecen ignorados.
+Conservar exactamente los nombres y archivos. Sus hashes detectan versiones diferentes. Los videos
+y resultados de las corridas se guardan localmente en `data/` y `reports/`.
 
-Los videos pendientes van en el [reparto](assignments.md), sin un JSON de selección terminado.
-`selected: []` significa «revisado y descartado completo». La plantilla ficticia queda fuera de
-`annotations/`. Se admiten subcarpetas: el programa lee recursivamente todos los `.json` en orden
-de ruta, mantiene el orden de las ventanas de cada archivo y rechaza entradas inválidas o duplicadas.
+Agregar el JSON al terminar la revisión del video. `selected: []` significa «revisado y descartado
+completo». La plantilla ficticia queda fuera de `annotations/`. El programa lee recursivamente
+todos los `.json` en orden de ruta, mantiene el orden de las ventanas de cada archivo y rechaza
+entradas inválidas o duplicadas.
 
 ## Casos de ajuste y casos reservados
 

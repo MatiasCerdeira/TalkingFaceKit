@@ -14,11 +14,9 @@ The library owns media timelines, backend-independent results, temporal aggregat
 reports. It does not own the pretrained perception models. Existing landmark, mesh, and rendering
 features remain supported as optional visual capabilities rather than the primary product workflow.
 
-The product direction updated on 2026-11-01 adds FLAME parameter extraction on selected segments,
-public API simplification, measured performance improvements and code consolidation to the active
-plan. Raw FLAME parameter estimation, saved results and FLAME2020 geometry evaluation are available;
-training-quality validation and saved-analysis loading remain pending. See [product direction](../PROJECT_DIRECTION.md) and
-[team tasks](team_tasks.md). The sections below describe the implemented architecture.
+The library estimates per-frame FLAME parameters on selected segments, saves the results and
+reconstructs FLAME2020 geometry. Training-quality validation and loading saved analysis results
+through the public API remain pending.
 
 ## Design principles
 
@@ -183,11 +181,13 @@ checkpointing, automatic inference caching or collection resumption.
 
 ### FLAME2020 geometry evaluation
 
-`integrations.flame.FlameDecoder` loads an explicit local generic FLAME2020 asset and evaluates a
-`FlameResult` into the existing `FaceMeshTrack`. `_flame_assets` isolates legacy asset reading and
-validation; `_flame_model` evaluates the blend shapes, joint hierarchy, Rodrigues rotations,
+`integrations.flame.FlameDecoder` loads the generic FLAME2020 asset included in the internal
+distribution by default and accepts an explicit local override. Dataset export prefers an existing
+`models/flame2020/generic_model.pkl` relative to the working directory or configuration file.
+The decoder evaluates a `FlameResult` into the existing `FaceMeshTrack`. `_flame_assets` isolates
+legacy asset reading and validation. `_flame_model` evaluates the blend shapes, joint hierarchy, Rodrigues rotations,
 pose correctives and linear blend skinning in NumPy. No upstream executable is imported in
-production, and no FLAME/LBS source files, models or landmark embeddings are bundled.
+production. FLAME/LBS source files and the SMIRK landmark embedding remain external.
 Only vertices and triangles are needed; landmark interpolation and camera projection are separate.
 
 The official pickle contains a raw Chumpy `Ch.x` coefficient array and a SciPy CSC joint regressor.
@@ -197,7 +197,7 @@ globals before validating geometry; it is not a sandbox for untrusted files. It 
 Chumpy/SciPy, patches NumPy globals or evaluates a legacy graph. Float32 conversion matches the
 reference's numerical dtype. The model has five ordered root/neck/jaw/eye joints and 36 pose
 correctives; expression columns start at offset 300. Structural checks cannot prove the asset's
-declared year or gender, so callers must supply the matching trusted generic model.
+declared year or gender, so callers overriding the bundled asset must supply a matching trusted model.
 
 `decode` rejects incompatible model bases/coefficient dimensions. It processes available frames
 in bounded numerical batches (32 by default), leaving all absent vertex rows NaN and copying source
@@ -232,8 +232,8 @@ a trusted-asset reader, not a sandbox, and the embedding is never bundled.
 `integrations.gnm.GnmHead` loads the bundled GNM Head v3.0 `gnm_head.npz` and its
 `head_sparse_68.txt` landmark definition once by default, with explicit paths still supported.
 The dataset exporter uses the bundled assets unless a complete local GNM pair is supplied. The
-Apache-2.0 assets ship in the Python package; FLAME2020 and its restricted landmark embedding
-remain external. The official `google-gnm` package requires Python
+Apache-2.0 assets ship in the Python package. The FLAME landmark embedding remains external.
+The official `google-gnm` package requires Python
 3.12+ and TensorFlow, so its equations are reimplemented in NumPy instead of importing it: linear
 identity (253) and expression (383) blend shapes over 17,821 vertices, identity-dependent joint
 positions, pose correctives from all four joints including the root, root-first forward

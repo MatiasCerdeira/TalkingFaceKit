@@ -415,8 +415,9 @@ def test_analyze_and_export_dataset_reuses_selection(
     }
 
 
+@pytest.mark.parametrize("use_local_flame_model", [False, True])
 def test_collection_dataset_exports_wav_and_vertices_without_creating_an_mp4(
-    tmp_path: Path, source_video: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, source_video: Path, monkeypatch: pytest.MonkeyPatch, use_local_flame_model: bool
 ) -> None:
     monkeypatch.setattr(
         deeptalk, "analyze_sequence", lambda *args, **kwargs: selection((0.41102, 1.2))
@@ -424,9 +425,11 @@ def test_collection_dataset_exports_wav_and_vertices_without_creating_an_mp4(
     monkeypatch.setattr(
         TalkingFaceSequence, "export_clip", lambda *args, **kwargs: pytest.fail("MP4")
     )
-    model_dir = tmp_path / "models" / "flame2020"
+    model_dir = tmp_path / ("models/flame2020" if use_local_flame_model else "flame_assets")
     model_dir.mkdir(parents=True)
-    write_model(model_dir).rename(model_dir / "generic_model.pkl")
+    model = write_model(model_dir).rename(model_dir / "generic_model.pkl")
+    if not use_local_flame_model:
+        monkeypatch.setattr(flame_integration, "_BUNDLED_MODEL", model)
     config = tmp_path / "talkingfacekit.toml"
     config.write_text("", encoding="utf-8")
     collection = TalkingFaceCollection.from_videos([source_video]).analyze()
@@ -610,14 +613,13 @@ def test_missing_flame_assets_leave_existing_export_usable(
 ) -> None:
     monkeypatch.setattr(deeptalk, "analyze_sequence", lambda *args, **kwargs: selection((0.4, 1.2)))
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(flame_integration, "_BUNDLED_MODEL", tmp_path / "generic_model.pkl")
     analysis = TalkingFaceSequence.from_video(source_video).analyze()
     output = tmp_path / "dataset"
     manifest = analysis.export_dataset(output, extractor=fake_flame)
     original = manifest.read_bytes()
 
-    with pytest.raises(
-        FileNotFoundError, match="FLAME2020 model is required at .*generic_model.pkl"
-    ):
+    with pytest.raises(FileNotFoundError, match="generic_model.pkl"):
         analysis.export_dataset(output, parameters=("gnm",), extractor=fake_flame, overwrite=True)
 
     assert manifest.read_bytes() == original

@@ -1,9 +1,8 @@
 # Benchmark final: resultados para el informe
 
 Corrida del 28 de noviembre de 2026 sobre la rama `syncnet-offset`, commit `01e4b68` (sin cambios
-locales). Reemplaza al [benchmark v2](benchmark_v2.md) como resultado principal del informe. Usa los
-mismos 20 casos, las mismas anotaciones y el mismo manifiesto. Cambian dos cosas, decididas por el
-equipo:
+locales). Es el resultado principal del informe y usa los mismos 20 casos, anotaciones y
+manifiesto que la corrida v2. Respecto de esa corrida, se incorporaron dos cambios:
 
 1. **SyncNet con tolerancia centrada.** Una ventana pasa si |offset − (+80 ms)| ≤ 80 ms, es decir,
    si su desfase está entre 0 y +160 ms de audio tarde. Antes pasaba entre −80 y +80 ms.
@@ -308,8 +307,8 @@ negrita son los videos que cambian respecto del v2.
 
 - Los otros 16 videos tienen exactamente las mismas predicciones que en el v2.
 - En `A_Flute`, `Entrevista_01` y `murphy1` ni el humano ni la librería conservan nada.
-- Las causas de error de los videos sin cambios están en el
-  [v2](benchmark_v2.md#errores-más-notorios-por-video-para-revisar-en-el-comparador).
+- El historial de Git conserva el diagnóstico v2, incluidos los intervalos y motivos de descarte
+  por video. Se puede consultar con `git show bee0ab0:docs/research/benchmark_v2.md`.
 
 ## Verificación contra la variante calculada
 
@@ -405,10 +404,11 @@ Las tres difieren en menos de 0.4 puntos.
     desplazamientos conocidos sobre varios videos de ajuste.
 - **Cuantización de SyncNet.** Los offsets vienen en pasos de 40 ms y 17 ventanas caen justo en los
   bordes del rango aceptado.
-- **Anotadores.** Una sola anotación por video, a segundos enteros; no se midió acuerdo entre
-  anotadores. `joerogan` 46–60 s sigue siendo un
-  [caso ambiguo](benchmark_v2.md#caso-ambiguo-joerogan-4660-s). Cuenta 13.16 s mal conservados y
-  su anotación no se tocó.
+- **Anotadores.** Una sola anotación por video, a segundos enteros. Queda pendiente medir el
+  acuerdo entre anotadores. En `joerogan` el humano eligió 38–46 s y la librería conservó
+  39.00–55.64 s y 56.48–60.00 s. En el comparador se observó que el micrófono tapa parte de la
+  boca entre 46 y 60 s. La anotación original se mantuvo y la métrica estricta cuenta 13.16 s
+  de ese tramo como mal conservados.
 - **Repeticiones.** Una sola corrida; los tiempos varían alrededor de 3 % entre corridas.
 - **Qué mide.** Acuerdo temporal con la selección humana, no la calidad de FLAME ni la exactitud de
   identidad.

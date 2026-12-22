@@ -5,9 +5,9 @@ con ausencias explícitas por frame y persistencia de resultados**.
 `iter_smirk_inputs` prepara los frames y `SmirkEncoder.track` estima parámetros FLAME por frame.
 `FlameParameters` y `FlameResult` mantienen los datos faciales independientes del framework.
 La geometría FLAME2020 ya se evalúa desde esos resultados. Validación de calidad para entrenamiento
-y proyección sobre el video siguen pendientes. Las firmas futuras de
-reconstrucción son ilustrativas. La dirección aceptada sigue en
-[`PROJECT_DIRECTION.md`](../../PROJECT_DIRECTION.md).
+y proyección sobre el video siguen pendientes. Las firmas futuras de reconstrucción son
+ilustrativas. La [arquitectura](../architecture.md#flame2020-geometry-evaluation) describe el flujo
+implementado.
 
 ## Punto de partida y recomendación
 
@@ -117,9 +117,10 @@ neutrales explícitos. Los offsets de párpados SMIRK se suman después del skin
 referencia; sus dos assets son obligatorios cuando se decodifica esa extensión. La salida mantiene
 coordenadas/unidades nativas, PTS, índices y ausencias. La cámara del recorte no deforma la geometría.
 
-Assets locales comprobados, fuera de Git:
+Assets de la validación original:
 
-- Modelo: `models/flame2020/generic_model.pkl`, SHA-256
+- Modelo: `src/talkingfacekit/integrations/flame_assets/generic_model.pkl` en la distribución
+  interna, SHA-256
   `efcd14cc4a69f3a3d9af8ded80146b5b6b50df3bd74cf69108213b144eba725b`.
 - `models/smirk/l_eyelid.npy`, SHA-256
   `fa50997166c2f884fbfc577d99fe8707966763fc3d83a1870bb786df6cc9410d`.

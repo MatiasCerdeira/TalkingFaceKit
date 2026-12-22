@@ -1,8 +1,8 @@
 """Analyze one video and export each selected segment's MP4, FLAME parameters and metadata.
 
 Run from the repository root with the active-speaker and tracking-smirk extras and local models
-already prepared; --render also needs the rendering extra and the FLAME2020 assets. Nothing is
-downloaded. Each segment is written to OUTPUT_DIR/segment_NNN/ as clip.mp4, flame.npz and
+already prepared. Rendering also needs the rendering extra and the SMIRK eyelid files.
+Each segment is written to OUTPUT_DIR/segment_NNN/ as clip.mp4, flame.npz and
 segment.json; --render adds comparison.html, the FLAME mesh beside its clip.
 """
 
@@ -29,9 +29,7 @@ def main() -> None:
     parser.add_argument("--device", choices=("cpu", "mps", "cuda"), default="cpu")
     parser.add_argument("--syncnet-model", type=Path, help="Enable optional A/V verification")
     parser.add_argument("--render", action="store_true", help="Write comparison.html per segment")
-    parser.add_argument(
-        "--flame-model", type=Path, default=Path("models/flame2020/generic_model.pkl")
-    )
+    parser.add_argument("--flame-model", type=Path, help="Override the bundled FLAME2020 model")
     parser.add_argument("--smirk-eyelids", type=Path, default=Path("models/smirk"))
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args()

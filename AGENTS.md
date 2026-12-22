@@ -22,9 +22,10 @@ live in `docs/architecture.md`.
   `benchmark/manifest.json` in Git. Update the manifest with reviewed annotation changes; never
   edit its hashes or generated case IDs manually.
 - Never commit `.venv`, credentials, raw datasets/videos, generated media, model weights,
-  checkpoints, or local outputs. The sole model-asset exception is the Apache-2.0 GNM distribution
-  under `src/talkingfacekit/integrations/gnm_assets/`. Videos stay in shared storage;
-  `data/` and `reports/` stay ignored.
+  checkpoints, or local outputs. The package includes the Apache-2.0 GNM assets under
+  `src/talkingfacekit/integrations/gnm_assets/` and the FLAME2020 generic model under
+  `src/talkingfacekit/integrations/flame_assets/` for the internal university distribution.
+  Videos stay in shared storage. `data/` and `reports/` stay ignored.
 
 ## Required checks
 
